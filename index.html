@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Spike Squad</title>
+<meta name="claude:search" content="Spike Squad is a portrait mobile arcade volleyball game played in the browser. You never move anyone by hand: when the ball comes over, you tap which of your five fantasy characters goes for it. Each character returns the ball with a power such as Fireball, Ice Ball, Split, Quake Slam or Vanish. First to 7 points beats the rival bot.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#14203d">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@700;800;900&display=swap">
+<link rel="stylesheet" href="src/ui.css">
+</head>
+<body>
+<canvas id="game" aria-label="Volleyball court"></canvas>
+
+<div id="hud" class="hud" hidden>
+  <header class="topbar" id="topbar">
+    <div class="score" aria-live="polite">
+      <div class="side you"><span class="label">YOU</span><b id="sYou">0</b></div>
+      <div class="mid"><span class="vs">FIRST TO 7</span><span class="serve" id="serveTag">YOUR SERVE</span></div>
+      <div class="side riv"><b id="sRiv">0</b><span class="label">RIVAL</span></div>
+    </div>
+    <button id="mute" class="iconbtn" aria-label="Mute sound" aria-pressed="false">
+      <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path class="spk" d="M4 9h4l5-4v14l-5-4H4z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/><path class="cross" d="M16 9l6 6M22 9l-6 6"/></svg>
+    </button>
+  </header>
+
+  <div id="toast" class="toast" aria-live="polite"></div>
+  <div id="tip" class="tip"></div>
+
+  <nav class="tray" id="tray" aria-label="Your squad"></nav>
+</div>
+
+<section id="start" class="overlay start" hidden>
+  <div class="panel">
+    <h1 class="logo"><span>Spike</span><span>Squad</span></h1>
+    <p class="tag">5 heroes. 1 ball. Pick fast.</p>
+    <ul class="roster" id="roster"></ul>
+    <p class="how">When the ball comes over, tap the hero who can reach it. They hit back with their power.</p>
+    <button id="play" class="btn big">Play</button>
+  </div>
+</section>
+
+<section id="end" class="overlay end" hidden>
+  <div class="panel narrow">
+    <p class="kicker" id="endKicker">Match over</p>
+    <h2 class="result" id="endTitle">You win!</h2>
+    <p class="final"><span class="you" id="endYou">7</span><span class="dash">–</span><span class="riv" id="endRiv">0</span></p>
+    <button id="again" class="btn big">Play again</button>
+  </div>
+</section>
+
+<div id="loading" class="loading">Loading…</div>
+<pre id="debuglog" hidden></pre>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

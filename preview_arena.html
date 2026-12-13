@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Spike Squad — arena preview</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+  canvas { display: block; touch-action: none; }
+  .pad { position: fixed; left: 0; right: 0; background: rgba(10, 20, 40, 0.35); pointer-events: none; }
+  #info { position: fixed; left: 6px; top: 6px; font: 11px/1.3 ui-monospace, monospace; color: #fff;
+          background: rgba(0, 0, 0, 0.55); padding: 3px 6px; border-radius: 4px; white-space: pre; }
+</style>
+</head>
+<body>
+<script type="module">
+import * as THREE from './vendor/three.module.js';
+import { createArena } from './src/arena.js';
+
+// ?clean=1 hides capsules,, ?pads=1 shades the HUD pads, ?info=1 shows renderer.info, ?shake=1 shakes every 2 s.
+const q = new URLSearchParams(location.search);
+// ?pt=&pb= override the pads (debug: large pads zoom the camera out).
+const PADS = { top: +(q.get('pt') ?? 70), bottom: +(q.get('pb') ?? 150) };
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));   // as main.js does
+document.body.appendChild(renderer.domElement);
+const arena = createArena(renderer);
+
+if (!q.has('clean')) {
+  const spots = [[-2.5, 2.4], [2.5, 2.4], [0, 4.4], [-3, 6.3], [3, 6.3]];
+  const geo = new THREE.CapsuleGeometry(0.32, 0.86, 6, 16);
+  for (const [team, sign, color] of [['player', 1, 0x3b82f6], ['rival', -1, 0xff5a5f]]) {
+    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.55 });
+    for (const [x, z] of spots) {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, 0.32 + 0.43, z * sign);
+      m.castShadow = true;
+      arena.scene.add(m);
+    }
+  }
+}
+
+if (q.has('pads')) {
+  for (const [side, h] of [['top', PADS.top], ['bottom', PADS.bottom]]) {
+    const d = document.createElement('div');
+    d.className = 'pad'; d.style[side] = '0'; d.style.height = h + 'px';
+    if (q.get('w')) d.style.width = q.get('w') + 'px';
+    document.body.appendChild(d);
+  }
+}
+const info = q.has('info') ? Object.assign(document.createElement('div'), { id: 'info' }) : null;
+let meshTris = '';
+if (q.has('info')) {
+  const rows = [];
+  arena.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    const g = o.geometry, t = (g.index ? g.index.count : g.attributes.position.count) / 3 * (o.count || 1);
+    rows.push([t, `${Math.round(t / 1000)}k${o.castShadow ? '*' : ''}`]);
+  });
+  meshTris = rows.sort((a, b) => b[0] - a[0]).slice(0, 6).map((r) => r[1]).join(' ');
+}
+if (info) document.body.appendChild(info);
+
+// ?w=&h= force a viewport size (headless Chrome cannot make a window narrower than 500 px).
+const fit = () => arena.resize(+q.get('w') || window.innerWidth, +q.get('h') || window.innerHeight, PADS);
+window.addEventListener('resize', fit);
+fit();
+
+let last = performance.now(), t = 0, frames = 0, nextShake = 2;
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now; t += dt; frames++;
+  if (q.has('shake') && t > nextShake) { arena.shake(0.8); nextShake += 2; }
+  arena.update(dt, t);
+  renderer.render(arena.scene, arena.camera);
+  if (info) {
+    const r = renderer.info.render;
+    info.textContent = `calls ${r.calls}  tris ${r.triangles}\ngeo ${renderer.info.memory.geometries}  tex ${renderer.info.memory.textures}\nwin ${innerWidth}x${innerHeight} cv ${renderer.domElement.width}x${renderer.domElement.height} f${frames}\nmesh ${meshTris}`;
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

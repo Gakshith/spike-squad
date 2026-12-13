@@ -1,0 +1,136 @@
+# Character models (rigged GLB)
+
+`models/<id>.glb` holds a rigged, skinned, animated character that `src/characters.js` swaps in for the
+procedural figure. Each file is built by script from a raw image-to-3D mesh. There are no downloaded
+assets or mocap; everything is generated.
+
+## Build a character
+
+```
+tools/rig/build.sh <id> [<id> ...]        # e.g. tools/rig/build.sh mirage boulder wisp
+```
+
+`build.sh` reads `../../artifacts/models-raw/<id>.glb` (project folder, outside the repo) and writes
+`models/<id>.glb`. It renders check sheets to `../../artifacts/rig-check/<id>_*.png` and then loads
+every file with the vendored three.js r187 `GLTFLoader` in Node. A missing raw file is skipped.
+Override the paths with `BLENDER=`, `RAW=` or `CHK=`. For a new id, run the same command. Add a
+`PARAMS` entry in `tools/rig/rig_character.py` only if the check sheets show a problem.
+
+| script | what it does |
+| --- | --- |
+| `tools/rig/rig_character.py` | Clean, decimate, texture, fit the skeleton, skin, key the clips, export. Per-character knobs are in `PARAMS`. |
+| `tools/rig/check_render.py` | Re-imports the GLB into a fresh Blender, checks bones, clips and frame ranges, and renders contact sheets. |
+| `tools/rig/verify_three.mjs` | Loads each GLB with three.js r187 in Node and checks skin, bones, clip names and durations, feet at y=0, facing +z, and finite samples. |
+
+## What every file contains
+
+- **Mesh:** one skinned mesh with smooth normals and at most 4 influences per vertex. The raw mesh is
+  decimated to about 12k triangles; a mesh that is already smaller is left alone.
+- **Texture:** one material (metallic 0, roughness 0.62) with the baked base colour resized to
+  1024 px and embedded as JPEG (quality 82). The raw metal/rough map is dropped.
+- **Axes:** +Y up, front faces +Z, feet at y = 0, origin between the feet. The native height is kept
+  (Ember ≈ 2.0, Glace ≈ 1.0) because the game normalises height itself.
+- **Skeleton:** 22 bones with Mixamo names and no prefix, and no fingers: Hips, Spine, Spine1,
+  Spine2, Neck, Head, and Left/Right Shoulder, Arm, ForeArm, Hand, UpLeg, Leg, Foot, ToeBase. Hips is
+  the root bone, so the game's `stripRootMotion` keeps clips in place.
+- **Clips (30 fps):**
+
+| clip | length | loop | content |
+| --- | --- | --- | --- |
+| `idle` | 1.6 s | yes | Ready stance: knees bent, torso a little forward, forearms forward. Breathing bob and weight shift. |
+| `run` | 0.5 s | yes | Two steps in place: forward lean, knee drive, heel kick, opposite arm swing, chest counter-twist. |
+| `hit` | 0.4 s | no | Crouch with arms back (f3), takeoff, right arm cocked behind the head (f7), whip through (f8), land and absorb (f11). Root moves up only. |
+| `cheer` | 1.0 s | yes | Arms up in a V, one hop with two arm pumps. |
+| `sad` | 2.0 s | yes | Slumped shoulders, head down, arms hanging, slow sway and a sigh. |
+
+## How it works (so the other three can be fitted without hand work)
+
+1. **Clean:** the importer merges duplicate vertices at UV seams first. Without that, the raw meshes
+   look like hundreds of islands. Islands that are tiny both in vertex count and in size are
+   deleted. The mesh is moved so the feet sit at 0 and the origin is between them.
+2. **Landmarks**, all measured on the dense mesh as fractions of its own height:
+   - *arms:* the tip is the X extreme. The torso edge is where the vertical extent of X-slices
+     jumps. The wrist is the thinnest slice in the outer arm.
+   - *neck:* the narrowest front-half slice above the shoulders.
+   - *crotch:* the top of the run of slices whose centre column is empty.
+   - *ankle:* where a leg slice gets shorter front to back than the foot.
+3. **Skinning** is geometric, not bone-heat. Each vertex gets a soft membership:
+   - *head:* everything above the neck plane, blended over ±2% H. It is rigid, so hair and hats
+     follow it.
+   - *arm:* inside a capsule around the T-pose arm, or outside the torso silhouette above the hips.
+     Membership is ramped in at the shoulder joint.
+   - *leg:* below the crotch, ramped into the hips; left and right are split by side.
+   - *torso:* the rest, spread over the spine bones by height, plus a clavicle cap.
+
+   Inside a limb, the weights blend between bones with smoothsteps at the elbow, wrist, knee, ankle
+   and ball. Two masked smoothing passes run over the mesh graph. Weights for one side never cross
+   to the other, and the torso never carries arm weights. This needs no closed surface, so it works
+   on non-manifold AI meshes.
+4. **Animation** is keyed procedurally on every frame. Poses are written as rotations in T-pose
+   axes and composed parent to child. Legs use two-bone IK with the knee aimed forward and a little
+   out, so feet stay planted and the hips can drop, bob and jump. The curves are Hermite through the
+   keys, which overshoots a little; hold keys give eased stops.
+
+### Per-character knobs (`PARAMS` in `rig_character.py`)
+
+- `pads`: a box of rigid add-on geometry pinned to bones. Glace's ice shoulder piece is pinned to
+  LeftShoulder 0.75 and Spine2 0.25.
+- `tex_lift`: a gamma/gain lift for a dull bake. Glace uses (0.88, 1.06).
+- `back_hair_to`: whether hair or cloth below the neck at the back follows the head or the spine.
+- `drape`: boxes of geometry forced onto the spine chain, for scarves or tails that hang below the
+  crotch.
+- `crotch_front_only`: use only the front half when searching for the gap between the legs.
+- `arm_down` / `arm_fwd`: how far the arms hang in relaxed poses. Use a smaller `arm_down` for very
+  wide bodies.
+
+Entries for mirage, boulder and wisp are **first guesses, untested**. Their raw meshes did not exist
+when this was written. Check their sheets and tune these knobs if needed:
+- `back_hair_to='spine'` for the ponytails and the hood or scarf;
+- `drape` boxes if Wisp's scarf ends hang between the legs;
+- a `pads` box for Boulder's shoulder armour, and a smaller `arm_down` for its width.
+
+## Per character
+
+| id | source | tris | file size | bones | idle / run / hit / cheer / sad |
+| --- | --- | --- | --- | --- | --- |
+| ember | Hunyuan3D 2.1, 40k tris, H≈2 | 12,000 | 874,872 B (854 KB) | 22 | 1.6 / 0.5 / 0.4 / 1.0 / 2.0 s |
+| glace | TRELLIS, 8.65k tris, H≈1 | 8,652 (not decimated) | 692,712 B (676 KB) | 22 | 1.6 / 0.5 / 0.4 / 1.0 / 2.0 s |
+| mirage, boulder, wisp | raw meshes not generated yet | – | – | – | – |
+
+### Known flaws
+
+**All characters**
+- The mesh is linear-blend skinned with no corrective shapes. Elbows and knees bent past about 90°
+  lose some volume, and shoulders raised overhead pinch at the armpit. These are fine at game
+  scale, but visible in close-ups.
+- The head is rigid by design. With these big heads, the sad clip's head-down hides the face and
+  the jaw dips into the collar a little.
+- The hand is one rigid block with no fingers. Gloves and fists read fine; open hands stay open in
+  every clip.
+- Arms swinging across the body can graze the torso in `run` (no collision).
+- The clips are hand-keyed by script, not mocap: readable at 60–90 px, but simpler than real
+  motion. Hair, cloth and tails have no secondary motion; they ride their bone rigidly.
+
+**Ember**
+- The hair spikes are rigid with the head, by design.
+- Decimation from 40k to 12k is clean: the face, gloves and hair hold up, and shading is smoother
+  than the raw mesh. See `ember_face_raw_vs_12k.png`.
+
+**Glace**
+- TRELLIS gives lower texture and mesh detail than Ember. The shoes and hands are soft, and the
+  face is small.
+- The ice shoulder piece is pinned rigidly to the clavicle and chest. When the left arm goes
+  forward or overhead, the arm passes into it a little, and the skin between piece and sleeve
+  stretches in the arms-forward stress pose.
+- The texture is lifted slightly (`tex_lift`) to sit closer to Ember's brightness under the same
+  light.
+
+Check renders in `../../artifacts/rig-check/` (project folder, outside the repo):
+
+| file | shows |
+| --- | --- |
+| `<id>_rest.png` | Front, back, side and 3/4 in the rest pose. |
+| `<id>_stress.png` | Arms overhead with elbows at 90° and knees at 90°; then arms forward, elbows bent, spine twisted. |
+| `<id>_clips.png` | The middle frame of each clip. |
+| `<id>_beats_*.png` | Key frames of each clip. |
+| `<id>_gamecam.png` | Phone scale from 62° above. |

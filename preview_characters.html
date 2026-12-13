@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spike Squad — characters preview</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1b2233; overflow: hidden; font: 600 12px/1.3 system-ui, sans-serif; color: #e8eefc; }
+  #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #hud { position: fixed; left: 8px; top: 6px; padding: 4px 8px; background: rgba(10, 14, 24, .55); border-radius: 6px; }
+  #err { color: #ff8a8a; white-space: pre-wrap; }
+  #ports { position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; gap: 10px; padding: 8px; background: linear-gradient(to top, rgba(12, 16, 28, .85), rgba(12, 16, 28, 0)); }
+  #ports figure { margin: 0; text-align: center; }
+  #ports img { display: block; width: 88px; height: 88px; border-radius: 14px; background: radial-gradient(circle at 50% 38%, #3d4f7a, #1d2640 72%); box-shadow: 0 2px 8px rgba(0,0,0,.4); }
+  #ports figcaption { margin-top: 2px; font-size: 11px; opacity: .85; }
+  body.portraits #c, body.portraits #hud { display: none; }
+  body.portraits #ports { inset: 0; flex-wrap: wrap; align-content: center; gap: 18px; background:
+    repeating-conic-gradient(#2a3246 0 25%, #222a3c 0 50%) 0 0 / 24px 24px; }
+  body.portraits #ports img { width: 160px; height: 160px; background: transparent; box-shadow: none; outline: 1px dashed rgba(255,255,255,.18); }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><div id="info"></div><div id="err"></div></div>
+<div id="ports"></div>
+<script type="module">
+const errEl = document.getElementById('err');
+const report = (m) => { errEl.textContent += m + '\n'; window.__errors = (window.__errors || []).concat(m); };
+window.addEventListener('error', (e) => report('ERR ' + e.message));
+for (const k of ['warn', 'error']) { const o = console[k].bind(console); console[k] = (...a) => { report(k.toUpperCase() + ' ' + a.join(' ')); o(...a); }; }
+window.addEventListener('unhandledrejection', (e) => report('REJ ' + (e.reason && e.reason.message || e.reason)));
+
+const THREE = await import('./vendor/three.module.js');
+const { KINDS, createCharacter, renderPortrait, createBall, createFx, MODEL_OPTIONS } = await import('./src/characters.js');
+
+const q = new URLSearchParams(location.search);
+const MODE = q.get('mode') || 'idle';
+const RING = q.get('ring') || 'none';
+const DIM = q.get('dim') === '1' ? 1 : 0;
+const CAM = q.get('cam') || 'front';
+const PAUSE = q.has('pause') ? parseFloat(q.get('pause')) : Infinity;
+const VIEW = q.get('view') || 'scene';
+// glb=1: swap in models/<kind>.glb when present (window.__GLB_URLS lets a test harness point elsewhere)
+MODEL_OPTIONS.enabled = q.get('glb') === '1';
+if (MODEL_OPTIONS.enabled && window.__GLB_URLS) Object.assign(MODEL_OPTIONS.urls, window.__GLB_URLS);
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9fd3f2);
+scene.add(new THREE.HemisphereLight(0xe6f3ff, 0x55703a, 1.25));
+const sun = new THREE.DirectionalLight(0xfff3e0, 2.6);
+sun.position.set(4, 10, 6);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 1, far: 30 });
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
+scene.add(sun);
+
+// grass with mowing stripes
+const gc = document.createElement('canvas'); gc.width = gc.height = 256;
+const g = gc.getContext('2d');
+for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? '#7cc653' : '#72bd4b'; g.fillRect(0, i * 32, 256, 32); }
+const gt = new THREE.CanvasTexture(gc); gt.colorSpace = THREE.SRGBColorSpace; gt.wrapS = gt.wrapT = THREE.RepeatWrapping; gt.repeat.set(3, 3);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.MeshStandardMaterial({ map: gt, roughness: 0.95 }));
+ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
+scene.add(ground);
+
+const CLOSE = CAM === 'closeup' || CAM === 'closeback';
+const camera = new THREE.PerspectiveCamera(CAM === 'game' ? 36 : CLOSE ? 24 : 32, 1, 0.1, 100);
+if (CLOSE) {
+  camera.position.set(0, CAM === 'closeback' ? 1.55 : 1.25, 1.4 + 4.1);
+  camera.lookAt(0, 1.02, 1.4);
+} else if (CAM === 'game') {
+  const el = THREE.MathUtils.degToRad(62), d = 15.5, target = new THREE.Vector3(0, 0, 0.9);
+  camera.position.set(0, target.y + d * Math.sin(el), target.z + d * Math.cos(el));
+  camera.lookAt(target);
+} else {
+  camera.position.set(0, 3.4, 16.5);
+  camera.lookAt(0, 0.75, 0.6);
+}
+
+// characters: player row in front (z>0), rival row behind
+const chars = [];
+KINDS.forEach((k, i) => {
+  for (const team of CLOSE ? ['player'] : ['player', 'rival']) {
+    const c = createCharacter(k.id, team);
+    const front = team === 'player';
+    c.group.position.set((i - 2) * 2.1 + (front ? -0.5 : 0.55), 0, front ? 1.4 : -1.8);
+    // game view: players face the net (-z) so we see their backs; rivals face the camera
+    c.group.rotation.y = CAM === 'game' && front ? Math.PI : 0;
+    if (CLOSE) { c.group.position.x = [-1.95, -0.98, 0, 1.03, 2.02][i]; c.group.rotation.y = CAM === 'closeback' ? Math.PI : (i - 2) * -0.12; }
+    c.setMode(MODE === 'hit' ? 'idle' : MODE);
+    c.setRing(RING);
+    c.setDim(DIM);
+    scene.add(c.group);
+    chars.push(c);
+  }
+});
+
+// balls + fx
+const fx = createFx(scene);
+const STYLES = ['plain', 'fire', 'ice', 'twin', 'heavy', 'ghost'];
+const balls = STYLES.map((s, i) => {
+  const b = createBall(); b.setStyle(s);
+  const home = new THREE.Vector3((i - 2.5) * 1.75, 0.75, 3.7);
+  scene.add(b.group);
+  b.group.visible = !CLOSE;
+  const marker = fx.createMarker();
+  marker.setVisible(!CLOSE);
+  marker.group.position.set(home.x, 0, home.z);
+  const shadow = fx.createShadow();
+  shadow.group.visible = !CLOSE;
+  return { b, s, home, marker, shadow };
+});
+
+// portraits
+const ports = document.getElementById('ports');
+const teams = VIEW === 'portraits' ? ['player', 'rival'] : ['player'];
+const portraitImgs = [];
+for (const team of teams) for (const k of KINDS) {
+  const fig = document.createElement('figure');
+  const img = document.createElement('img');
+  img.src = renderPortrait(renderer, k.id, team, 160);
+  portraitImgs.push([img, k.id, team]);
+  img.alt = k.name;
+  const cap = document.createElement('figcaption'); cap.textContent = k.name;
+  fig.append(img, cap); ports.append(fig);
+}
+if (VIEW === 'portraits') document.body.classList.add('portraits');
+if (CLOSE) ports.style.display = 'none';
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+const info = document.getElementById('info');
+let last = performance.now() / 1000, t = 0, nextHit = 1, nextWave = 0.8;
+let portraitsFresh = !MODEL_OPTIONS.enabled;
+function step(dt) {
+  t += dt;
+  if (!portraitsFresh && KINDS.every((k) => MODEL_OPTIONS.status[k.id] && MODEL_OPTIONS.status[k.id] !== 'loading')) {
+    portraitsFresh = true;
+    for (const [img, id, team] of portraitImgs) img.src = renderPortrait(renderer, id, team, 160);
+  }
+  if (MODE === 'hit' && t >= nextHit) { nextHit += 1; chars.forEach((c) => c.setMode('hit')); }
+  for (const c of chars) c.update(dt, t);
+  balls.forEach((o, i) => {
+    const a = t * 2.2 + i;
+    const y = o.home.y + Math.sin(t * 3 + i) * 0.2;
+    o.b.group.position.set(o.home.x + Math.cos(a) * 0.35, y, o.home.z + Math.sin(a) * 0.35);
+    if (o.s === 'ghost') o.b.setOpacity(0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * 1.7)));
+    o.b.update(dt, t);
+    if (dt > 0 && !CLOSE) fx.trail(o.b.group.position, o.s);
+    o.marker.set((t * 0.5 + i * 0.17) % 1, [0xffffff, 0xff7a1a, 0x7fd8ff, 0xb57bff, 0x9aa3ad, 0x5ff0c8][i]);
+    o.shadow.set(o.b.group.position.x, o.b.group.position.z, y);
+  });
+  if (t >= nextWave && dt > 0 && !CLOSE) {
+    nextWave += 1.5;
+    fx.shockwave(new THREE.Vector3(balls[4].home.x, 0, balls[4].home.z), 0xd8dde3, 1.6);
+    fx.burst(balls[1].b.group.position.clone(), 0xff7a1a, 14);
+  }
+  fx.update(dt, t);
+}
+// pause=<seconds>: simulate deterministically up to that time, then freeze (for screenshots)
+if (isFinite(PAUSE) && MODEL_OPTIONS.enabled) { // let GLB loads settle first (max 10 s)
+  const t0 = performance.now();
+  await new Promise((done) => { const chk = () => (KINDS.every((k) => MODEL_OPTIONS.status[k.id] !== 'loading') || performance.now() - t0 > (+q.get('glbwait') || 10000) ? setTimeout(done, 30) : setTimeout(chk, 50)); chk(); });
+}
+if (isFinite(PAUSE)) { while (t < PAUSE - 1e-6) step(Math.min(1 / 60, PAUSE - t)); }
+function frame() {
+  const now = performance.now() / 1000;
+  const dt = isFinite(PAUSE) ? 0 : Math.min(0.05, now - last); last = now;
+  step(dt);
+  renderer.render(scene, camera);
+  info.textContent = `${MODEL_OPTIONS.enabled ? 'glb: ' + KINDS.map((k) => k.id + '=' + (MODEL_OPTIONS.status[k.id] || '-')).join(' ') + ' · ' : ''}t=${t.toFixed(2)} mode=${MODE} ring=${RING} dim=${DIM} cam=${CAM} · draw calls ${renderer.info.render.calls} · tris ${renderer.info.render.triangles}`;
+  window.__calls = renderer.info.render.calls;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
