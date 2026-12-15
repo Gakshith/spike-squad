@@ -149,7 +149,7 @@ match.setBot(team, level | null)                           // a bot takes over a
 ```
 `state.ask`, `bar`, `save`, `play` and `chars[].status` stay the player side's view; `tap` and `swipe` equal `tapAs('player')` and `swipeAs('player')`.
 `at` is the `state.time` the sender was looking at. The rules judge the bar marker and block timing as of `at`, at most
-0.35 s back, so lag does not turn a green into a red. A rival who is human gets the epic save under the same limits.
+0.5 s back, so lag does not turn a green into a red. A rival who is human gets the epic save under the same limits.
 `refused`, `saveStart` and timing events carry `team`.
 
 ## `src/net.js`

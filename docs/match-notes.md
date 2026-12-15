@@ -63,7 +63,7 @@ Rival: `easy`, `normal`, `hard`. Player side: `casual`, `good`, `taps` (never sw
 
 `view`, `tapAs`, `swipeAs` and `setBot` are in the contract. How lag is handled:
 
-- **`at`** (the `state.time` on the sender's screen) decides where the bar marker was, when a block jump started and whether a pick was still in reach. At most 0.35 s back.
+- **`at`** (the `state.time` on the sender's screen) decides where the bar marker was, when a block jump started and whether a pick was still in reach. At most 0.5 s back.
 - **What the input was for.** A block tap that arrives after the hit still blocks if the ball has not crossed the net. An input meant for a touch that is over
   gives `idle`; it never becomes a red on the next touch. An epic save swiped in time counts even if it arrives just after the window.
 - **Lead.** Judging inputs in the past is not enough: many arrive after the contact. So the match learns each side's lag from its `at` values

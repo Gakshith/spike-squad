@@ -333,6 +333,7 @@ const store = {                                   // this tab only: a reload com
   set(k, v) { try { v ? sessionStorage.setItem('spikesquad.' + k, JSON.stringify(v)) : sessionStorage.removeItem('spikesquad.' + k); } catch { /* blocked */ } },
 };
 const roomInUrl = (Q.get('room') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5);
+const secretInUrl = (location.hash.match(/^#k=([A-Za-z0-9]{22,40})$/) || [])[1] || null;     // opens the backup route, see src/relay.js
 const testing = { relay: flag('relay'), lag: Math.max(0, Math.min(1000, Number(Q.get('lag')) || 0)) };
 const forgetLink = () => { if (location.search.includes('room=')) history.replaceState(null, '', location.pathname); };
 
@@ -340,10 +341,10 @@ async function openRoom(role, code) {
   try { net ||= await import('./net.js'); } catch { hud.note('Could not load live play. Check your internet and try again.', 'bad'); return; }
   closeRoom();
   const kept = store.get(role), same = kept && (role === 'host' ? Date.now() - kept.at < 20 * 60e3 : kept.code === code);
-  const room = role === 'host' ? net.hostRoom({ ...testing, code: same ? kept.code : null, token: same ? kept.token : undefined })
-    : net.joinRoom(code, { ...testing, token: same ? kept.token : undefined });
+  const token = same ? kept.token : undefined, secret = (role === 'guest' && code === roomInUrl && secretInUrl) || (same ? kept.secret : null);
+  const room = role === 'host' ? net.hostRoom({ ...testing, code: same ? kept.code : null, token, secret }) : net.joinRoom(code, { ...testing, token, secret, backup: same && kept.backup });
   const L = live = { room, role, feed: null, started: false, open: false, hold: 0, gone: null, bot: false, mine: false, theirs: false };
-  const keep = () => store.set(role, { code: room.code, token: room.token, at: Date.now() });
+  const keep = () => store.set(role, { code: room.code, token: room.token, secret: room.secret, backup: room.route === 'relay', at: Date.now() });
   keep();
   if (role === 'host') L.feed = net.createHostFeed(room, () => (L.started && L === live ? match : null));
   else newMatch(net.createRemoteMatch(room, localMatch({ rivalBot: null })));
@@ -352,7 +353,7 @@ async function openRoom(role, code) {
   room.on('message', (m) => { if (m.k === 'again' && L === live) { L.theirs = true; rematch(); } });
   room.on('join', () => {
     if (L !== live) return;
-    keep(); awake();
+    keep(); awake(); hud.backup(room.route === 'relay');
     if (role === 'guest') return;
     if (!L.started) startLive();
     else L.hold = COUNT;
@@ -410,7 +411,7 @@ async function share() {
 }
 
 // Every frame: may the match move, and what do the two people need to read?
-function liveFrame(real, t) {
+function liveFrame(real, t, slept) {
   const L = live, s = match.state, running = s.phase !== 'menu' && s.phase !== 'end', guest = L.role === 'guest';
   if (guest && s.phase !== 'menu' && L.no !== match.no) {      // the first picture of a new match
     Object.assign(L, { started: true, no: match.no, mine: false, theirs: false });
@@ -418,6 +419,7 @@ function liveFrame(real, t) {
   }
   if (!L.started) return guest;                   // the guest listens for the first picture, the host waits for a friend
   const here = L.room.live;
+  if (slept && !guest && !L.bot && running) L.hold = COUNT;                       // this phone slept: never run on before the other one is back
   if (L.bot && here) { L.bot = false; match.setBot('rival', null); hud.setRival('Friend'); L.hold = COUNT; }   // the friend is back
   if (here || L.bot || !running) { if (L.gone !== null && !guest && running && !L.bot) L.hold = COUNT; L.gone = null; } else L.gone ??= t;
   if (!guest && here && L.hold > 0 && running) L.hold = Math.max(0, L.hold - real);
@@ -514,7 +516,7 @@ function frame(now) {
   const real = Math.min(0.05, Math.max(0, ms / 1000));
   watchSpeed(ms);
   let dt = real;
-  const moving = !live || liveFrame(real, now), k = coached((c) => c.step(real), 1), pace = Number.isFinite(k) ? Math.max(0, Math.min(3, k)) : 1;   // the coach slows or stops time
+  const moving = !live || liveFrame(real, now, ms > 1500), k = coached((c) => c.step(real), 1), pace = Number.isFinite(k) ? Math.max(0, Math.min(3, k)) : 1;   // the coach slows or stops time
   if (hitStop > 0) { hitStop -= real; dt = 0; } else if (!moving) { if (match.state.phase === 'rally') dt = 0; }
   else if (match.state.phase !== 'menu' || match.remote) advance((SPEED > 1 ? SPEED / 60 : real) * pace);
   dt *= pace;

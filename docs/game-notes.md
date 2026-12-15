@@ -1,6 +1,6 @@
 # Game shell notes
 
-What the play lane's files do: `index.html`, `src/main.js`, `src/net.js`, `src/input.js`, `src/hud.js`, `src/sound.js`,
+What the play lane's files do: `index.html`, `src/main.js`, `src/net.js`, `src/relay.js`, `src/input.js`, `src/hud.js`, `src/sound.js`,
 `src/ui.css`, `src/stubs/*`. The shell holds no rules. It reads `match.state`, plays the events of `match.step`, and
 sends `match.tap` and `match.swipe`. Rules and their numbers are in `src/match.js` (`docs/match-notes.md`).
 
@@ -15,8 +15,8 @@ sends `match.tap` and `match.swipe`. Rules and their numbers are in `src/match.j
 | `&matches=N` | Auto mode stops after N matches. |
 | `&mute=1` | Never create audio. |
 | `&stub=1` | Stubs for everything. `&stub=match` or `&stub=arena,characters` replaces only those. |
-| `?room=CODE` | Opens the invitation to a friend's room. |
-| `&lag=N` `&relay=1` | Testing live play: hold back everything this phone sends by N ms; allow TURN relays only. |
+| `?room=CODE#k=SECRET` | Opens the invitation to a friend's room. Without `#k=` it works like a typed code. |
+| `&lag=N` `&relay=1` | Testing live play: hold back everything this phone sends by N ms; make the direct route impossible, so the backup route is used. |
 | `&seed=N` `&to=N` `&rival=` `&skill=` | Fixed seed, points to win, rival bot, your bot in auto mode. |
 
 If a real module fails to load or is not contract v2, its stub is used, with a console warning and a `STUB name` line in
@@ -90,11 +90,39 @@ The host's phone runs the only `match.js`. The guest draws what it receives, tur
 - Full room, unknown code, blocked broker: plain message, keeps trying, "Back" works.
 - Broken messages (14,400 frames and 20,000 junk messages): nothing bad reached the match or the screen.
 
-### Does not work
+### Backup route (`src/relay.js`)
 
-- **TURN.** PeerJS's default relays `eu-0.turn.peerjs.com` and `us-0.turn.peerjs.com` have no DNS address any more, so with relay only
-  nothing connects. Phones that cannot reach each other directly (some mobile networks, strict Wi-Fi) will see "Your two networks
-  do not let the phones connect". That needs a TURN service of our own.
+PeerJS's default TURN servers (`eu-0.turn.peerjs.com`, `us-0.turn.peerjs.com`) have no DNS address any more. Phones that cannot reach
+each other directly carry the same messages through a public MQTT broker instead, over secure WebSocket, with a small client of our own.
+
+- **When.** The guest tries the direct route for 6 s, then knocks on both brokers (`broker.emqx.io`, `broker.hivemq.com`) and takes the one that
+  answers fastest. The host listens on both while it waits or has lost the guest. After 8 s of good connection unused brokers are closed.
+  A phone that needed the backup once goes straight to it when the line drops or the page is reloaded. A running match never changes route by itself.
+- **Secret.** 26 random letters and digits after `#k=` in the link; browsers do not send that part to the web server. Key (AES-GCM 256) and topic
+  names come from it through HKDF. With a typed code the guest makes a secret and sends it inside PeerJS's connection
+  offer, which arrives even when the phones cannot connect; PeerJS's server could read that one.
+- **Packets.** Numbered, at most 9 a second, because EMQX silently drops everything above 10 a second per client (measured). Each carries the newest
+  snapshot (8 a second) and every message not yet confirmed, so events arrive once and in order. Old or replayed packets are ignored.
+- **Drawing.** On this route the guest draws about 70 ms behind the newest picture and carries ball, runners and bar marker forward by their own speed.
+  The ball stops at the time of the next touch until news arrives. When a new picture differs, the difference fades out.
+- Needs https (Web Crypto). On plain http other than localhost only the direct route works.
+
+Measured on 2026-12-15 (two Chrome processes on one Mac in California, `&relay=1` on both, real brokers):
+
+| | |
+| --- | --- |
+| Tap on "Join match" to connected | 7.5 to 9 s, of which 6 s is the direct try |
+| One way through EMQX, both phones on the same of its two machines | about 35 ms, 9 in 10 under 130 ms |
+| One way through EMQX on different machines, or HiveMQ | about 165 to 180 ms, 9 in 10 under 250 ms |
+| Guest swipes judged as shown, final version | 14 of 14 (one match on each broker) |
+| the same before the guest took the fastest broker | 20 of 23, the misses on slow connections |
+
+Match to 7 (7-3) and rematch, phone asleep on either side, network gone for 3.5 s on either side, reload, bot and back, typed code, PeerJS blocked: all worked.
+A lost line is noticed after 4 to 5 s here, 2.5 to 3 s on the direct route.
+
+Limits: these brokers are free, for testing, and promise nothing. `test.mosquitto.org` and `mqtt.eclipseprojects.io` refused the connection from here.
+The rules accept an input at most 0.35 s old. Slow connections come close to that, and a late swipe then counts as later than it looked.
+A real TURN service is still the better answer if many people play.
 
 ## Tutorial call sites (`src/main.js`)
 
@@ -124,7 +152,7 @@ Audio starts at the first touch. The mute button also stops vibration and is rem
 
 ## Open
 
-- Live play was not tried on real phones or over mobile data; both browsers were on one Mac, so the delay was added in software.
+- Live play, on either route, was not tried on real phones or over mobile data; both browsers were on one Mac, so the delay was added in software.
 - The stub match has no second player, so `?stub=match` disables "Play a friend".
 - Not tried on a real iPhone or Android phone, nor in iOS Safari. Sound was checked for errors, not listened to.
 - Loading takes about 3 to 5 s on a Mac, mostly arena textures, character geometry and shaders. A phone will be slower.

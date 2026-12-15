@@ -198,6 +198,9 @@ ol, ul, dl, dd, p, h1, h2 { margin: 0; padding: 0; list-style: none; }
 #roomHow { margin-top: 10px; }
 #roomHow .how { margin-bottom: 0; }
 
+.backup { position: absolute; left: 50%; top: calc(var(--top) + 56px); translate: -50% 0; padding: 4px 10px 5px; border-radius: 10px; background: var(--ink); color: #dfe5f5; font-size: 13px; line-height: 1.2; white-space: nowrap; opacity: 0; }
+.backup.show { animation: toast 6s both; }
+
 /* ---------- live match: countdown and pause ---------- */
 .count { position: fixed; left: 0; right: 0; top: 36%; z-index: 8; text-align: center; pointer-events: none; font: 400 130px/1 var(--display); color: var(--sun); paint-order: stroke; -webkit-text-stroke: 12px var(--ink); }
 .count.show { animation: bump .35s var(--pop); }

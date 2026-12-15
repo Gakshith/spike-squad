@@ -71,7 +71,7 @@ export const T = {
     meteor:  { name: 'Meteor',        kinds: ['boulder', 'ember'], style: 'meteor',  fly: 0.87, shove: 2.5 },
     phantom: { name: 'Phantom Twins', kinds: ['mirage', 'wisp'],   style: 'phantom', fly: 1.26, split: 2.9, pop: 0.5, hide: [0.12, 0.36] },
   },
-  lag: { max: 0.35, learn: 0.25, rush: 2.5, dive: 30 }, // two phones: see "lead" below; rush = how much faster a late pick may run
+  lag: { max: 0.5, learn: 0.25, rush: 2.5, dive: 30 }, // two phones: see "lead" below; rush = how much faster a late pick may run
   // the tutorial's rival: flight seconds of its serve, return, spike and of the ball nobody can reach
   tutor: { serve: 2.1, soft: 2.2, spike: 1.6, save: 1.15, margin: 0.45, pierce: 1.5 },
   shoveTime: 0.28,

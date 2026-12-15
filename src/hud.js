@@ -16,7 +16,7 @@ export function createHud({ kinds, portrait, hints = true }) {
   const kindOf = (id) => kinds.find((k) => k.id === id);
   const el = Object.fromEntries(['hud', 'topbar', 'sYou', 'sRiv', 'touches', 'toast', 'bar', 'words', 'hint', 'tray', 'saveFx', 'saveLeft', 'start', 'end', 'mute',
     'roster', 'endTitle', 'endYou', 'endRiv', 'facts', 'loading', 'again', 'endNote', 'leave', 'rivalName',
-    'how', 'roomHow', 'room', 'roomTitle', 'roomLead', 'roomCode', 'share', 'join', 'roomNote', 'codeForm', 'codeIn', 'count', 'pause', 'pauseTitle', 'pauseText', 'pauseBot'].map((id) => [id, $(id)]));
+    'backup', 'how', 'roomHow', 'room', 'roomTitle', 'roomLead', 'roomCode', 'share', 'join', 'roomNote', 'codeForm', 'codeIn', 'count', 'pause', 'pauseTitle', 'pauseText', 'pauseBot'].map((id) => [id, $(id)]));
   const [barW, barG, barM] = el.bar.children, pips = [...el.touches.children];
   let learned = {};
   try { learned = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { /* storage blocked */ }
@@ -169,6 +169,7 @@ export function createHud({ kinds, portrait, hints = true }) {
       el.share.hidden = el.codeForm.hidden = !host;
       el.join.hidden = host || (joining && !stuck); el.join.textContent = stuck ? 'Try again' : 'Join match';
     },
+    backup(v) { el.backup.classList.remove('show'); if (v) replay(el.backup, 'show'); },   // fades by itself
     count(n) { const t = n > 0 ? String(n) : ''; if (changed('count', t)) { el.count.textContent = t; if (t) replay(el.count, 'show'); } },
     pause(p) {                                    // null or { title, text, bot }
       if (!changed('pause', p ? p.title + p.text + p.bot : '')) return;

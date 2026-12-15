@@ -3,8 +3,9 @@
 // Interface: docs/module-contract.md "Two players". Behaviour and numbers: docs/game-notes.md "Live".
 // Everything that arrives is checked for type and range here, and nothing from it ever becomes HTML or a name to look up.
 import { ROSTER } from './match.js';
+import { createRelay, isSecret, newSecret, randomText, relayPossible } from './relay.js';
 
-const VERSION = 1;                       // raise it when messages change: an old page is then told to reload
+const VERSION = 2;                       // raise it when messages change: an old page is then told to reload
 const ID = 'spike-squad-live-';          // the broker is shared with the whole world
 const LETTERS = 'BCDFGHJKMNPRTVWXZ';    // no vowels (no words), nothing that looks like something else
 const N = {
@@ -14,13 +15,15 @@ const N = {
   dialEvery: 2000, dialTime: 11000,      // guest: pause between dials, and how long one may take
   brokerTime: 10000, brokerAgain: 2500, brokerTell: 6000,   // tell the player after 6 s without the broker
   seatFree: 8000,                        // host: after this long without the guest, the link works for another browser
-  snapEvery: 40,                         // ms: 25 snapshots a second
-  delayMin: 50, delayMax: 220,           // guest: how far behind it draws
+  directTime: 6000,                      // guest: try phone to phone this long before the backup route joins in
+  settle: 8000,                          // ms of good connection before the routes not used are switched off
+  quietRelay: 4000,
+  snapEvery: 40, snapRelay: 122,         // ms: 25 snapshots a second, or 8 on the backup route
+  delayMin: 50, delayMax: 300,           // guest: how far behind it draws
   inputsPerSecond: 40,
 };
 
 const now = () => performance.now();
-const randomText = (n, letters) => Array.from(crypto.getRandomValues(new Uint32Array(n)), (v) => letters[v % letters.length]).join('');
 export const normalizeCode = (text) => { const c = String(text || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5); return c.length === 5 ? c : null; };
 
 let library = null;
@@ -36,76 +39,145 @@ function loadPeer() {                    // only when a friend match starts
 }
 
 // ================================================================ room
-// status: 'opening' no contact with the broker yet · 'waiting' for the other phone · 'ready' connected · 'lost' was ready
+// status: 'opening' no contact with a meeting server yet · 'waiting' for the other phone · 'ready' connected · 'lost' was ready
 //         'left' they closed the game · ends the search: 'full' 'old' 'unsupported' 'closed'
-// room.trouble: null · 'broker' the meeting server cannot be reached · 'absent' nobody has this room open
+// room.trouble: null · 'broker' no meeting server can be reached · 'absent' nobody has this room open
 //         · 'path' both are there, but their networks do not let them connect. The room keeps trying through all three.
+// room.route: 'direct' phone to phone · 'relay' encrypted through a public broker (src/relay.js)
 // events: 'change' (), 'code' (code), 'join' ({ again }), 'message' (m)
 export const hostRoom = (opts = {}) => createRoom('host', opts.code || null, opts);
 export const joinRoom = (code, opts = {}) => createRoom('guest', code, opts);
 
-function createRoom(role, code, { token = randomText(16, 'abcdefghijkmnpqrstuvwxyz23456789'), key = token, relay = false, lag = 0 } = {}) {
+function createRoom(role, code, { token = randomText(16), key = token, secret, relay = false, lag = 0, backup = false } = {}) {
   const host = role === 'host', known = !!code;
   code ||= randomText(5, LETTERS);
+  if (!isSecret(secret)) secret = newSecret();   // the host's goes into the link; a guest with only a code offers its own
   const handlers = {};
-  let lib = null, peer = null, conn = null, fast = null;
+  let lib = null, peer = null, line = null, dialing = null, courting = null;
   let status = 'opening', trouble = null, closed = false, away = false, peerAway = false;
-  let heard = 0, pinged = 0, brokerAt = 0, dialAt = -1e9, everReady = false, everOpen = false, seat = null, rtt = null, greeted = false, ticked = now(), downSince = null;
+  let heard = 0, pinged = 0, brokerAt = 0, dialAt = -1e9, readyAt = 0, searchAt = now(), courtAt = 0;
+  let everReady = false, everOpen = false, seat = null, rtt = null, ticked = now(), downSince = null;        // backup: phone to phone has failed before, so do not wait for it again
   const emit = (name, data) => { for (const fn of handlers[name] || []) fn(data); };
   const FINAL = ['full', 'old', 'unsupported', 'closed'];
 
   function set(next, why = trouble) {
     if (FINAL.includes(status) || (next === status && why === trouble)) return;
+    if (status === 'ready' && next !== 'ready') searchAt = now();
     status = next; trouble = why; emit('change');
   }
   const search = () => (everReady ? (status === 'left' ? 'left' : 'lost') : everOpen ? 'waiting' : 'opening');
 
-  // ---- broker: only needed to find each other, so a running match does not care when it goes away
+  // ---- two ways to have a line. The backup is only switched on when it may be needed.
+  const hub = relayPossible() ? createRelay(role, { onLine: (l) => newLine(l) }) : null;
+  hub?.addSecret(secret);
+  function routes(t) {
+    if (!hub) return;
+    if (hub.ready && !everOpen) { everOpen = true; if (status !== 'ready') set(search(), trouble === 'broker' ? null : trouble); }
+    if (line && status === 'ready') {
+      if (t - readyAt > N.settle) hub.use(line.kind === 'relay' ? line : 'off');
+    } else if (host) hub.use('all');                              // listens on both brokers, so a guest in trouble finds it
+    else if (line?.kind === 'relay' && t - heard < N.redial) hub.use(line);
+    else if (backup || t - searchAt > N.directTime) hub.use('all');
+  }
+  function directLine(c) {
+    let fast = null;
+    try {                                // a second lane beside PeerJS's own: late snapshots are dropped, never resent
+      fast = c.peerConnection.createDataChannel('fast', { negotiated: true, id: 101, ordered: false, maxRetransmits: 0 });
+      fast.onmessage = (e) => { if (typeof e.data === 'string' && e.data.length < 6000) { let m; try { m = JSON.parse(e.data); } catch { return; } l.onmessage?.(m); } };
+    } catch { /* snapshots then use the ordered lane */ }
+    const l = {
+      kind: 'direct', get open() { return c.open; }, onmessage: null, onclose: null,
+      send: (m) => c.send(m),
+      sendFast(m) {
+        if (fast && fast.readyState === 'open') { if (fast.bufferedAmount < 20000) fast.send(JSON.stringify(m)); }
+        else if (c.open && c.dataChannel.bufferedAmount < 8000) c.send(m);
+      },
+      close() { try { c.close(); } catch { /* already closed */ } },
+      _break: () => c.peerConnection.close(),
+    };
+    c.on('data', (m) => l.onmessage?.(m)); c.on('close', () => l.onclose?.());
+    return l;
+  }
+
+  // ---- PeerJS broker: only needed to find each other, so a running match does not care when it goes away
   function openBroker() {
     brokerAt = now();
     const config = { ...lib.util.defaultConfig, ...(relay ? { iceTransportPolicy: 'relay' } : {}) };
     const options = { token, debug: 0, config };
     const p = peer = host ? new lib.Peer(ID + code, options) : new lib.Peer(options);
     p.on('open', () => { if (p !== peer) return; everOpen = true; dialAt = -1e9; if (status !== 'ready') set(search(), trouble === 'broker' ? null : trouble); });
-    p.on('connection', (c) => { if (p === peer && host) greet(c); else c.close(); });
+    p.on('connection', (c) => {
+      if (p !== peer || !host || c.serialization !== 'json') return c.close();
+      hub?.addSecret(c.metadata?.s);     // reaches us even when the phones cannot reach each other
+      const timer = setTimeout(() => c.open || c.close(), 12000);
+      c.on('error', () => {}); c.on('open', () => { clearTimeout(timer); newLine(directLine(c)); });
+    });
     p.on('disconnected', () => {});      // tick() brings it back
     p.on('error', (e) => {
       if (p !== peer || closed) return;
-      if (e.type === 'peer-unavailable') { hangUp(); if (status !== 'ready') set(search(), 'absent'); }
-      else if (e.type === 'browser-incompatible') set('unsupported');
-      else if (e.type === 'unavailable-id' && !known && !everOpen) { code = randomText(5, LETTERS); peer = null; brokerAt = -1e9; emit('code', code); }
+      if (e.type === 'peer-unavailable') { stopDialing(); if (status !== 'ready') set(search(), 'absent'); }
+      else if (e.type === 'browser-incompatible') { if (!hub) set('unsupported'); }
+      else if (e.type === 'unavailable-id' && !known && !everReady) { code = randomText(5, LETTERS); peer = null; brokerAt = -1e9; emit('code', code); }
     });
   }
   function keepBroker(t) {
-    if (!lib) return;
-    if (peer && peer.open) downSince = null; else downSince ??= t;
+    if ((peer && peer.open) || hub?.ready) downSince = null; else downSince ??= t;
     if (downSince !== null && t - downSince > N.brokerTell && status !== 'ready' && trouble !== 'broker') set(search(), 'broker');
+    if (!lib) return;
     if (!peer || peer.destroyed) { if (t - brokerAt > N.brokerAgain) openBroker(); return; }
     if (peer.open) return;
     if (peer.disconnected) { if (t - brokerAt > N.brokerAgain) { brokerAt = t; try { peer.reconnect(); } catch { peer = null; } } return; }
     if (t - brokerAt > N.brokerTime) {   // neither open nor failed: a half-dead socket
-      if (conn && conn.open) { try { peer.disconnect(); } catch { /* already down */ } } else { const old = peer; peer = null; old.destroy(); }
+      if (line?.kind === 'direct') { try { peer.disconnect(); } catch { /* already down */ } } else { const old = peer; peer = null; old.destroy(); }
       brokerAt = t - N.brokerAgain;
     }
   }
-
-  // ---- the line to the other phone
-  function hangUp(c = conn) {
+  function dial(t) {                     // guest
+    dialAt = t;
+    const c = peer.connect(ID + code, { reliable: true, serialization: 'json', metadata: { s: secret } });
     if (!c) return;
-    if (c === conn) { conn = null; fast = null; }
-    try { c.close(); } catch { /* already closed */ }
+    dialing = c;
+    c.on('error', () => {}); c.on('close', () => { if (c === dialing) { dialing = null; dialAt = now() - N.dialEvery + 300; } });
+    c.on('open', () => { if (c !== dialing) return; dialing = null; newLine(directLine(c)); });
   }
-  function openFast(c) {                 // a second lane beside PeerJS's own: late snapshots are dropped, never resent
-    try {
-      const ch = c.peerConnection.createDataChannel('fast', { negotiated: true, id: 101, ordered: false, maxRetransmits: 0 });
-      ch.onmessage = (e) => { if (c === conn && typeof e.data === 'string' && e.data.length < 6000) { let m; try { m = JSON.parse(e.data); } catch { return; } receive(m); } };
-      return ch;
-    } catch { return null; }
+  function stopDialing() { const c = dialing; dialing = null; try { c?.close(); } catch { /* never opened */ } }
+
+  // ---- a new line, from either route: say hello first, and only then is it the line
+  function newLine(l) {
+    if (closed || FINAL.includes(status) || (!host && (courting || (line && status === 'ready')))) return l.close();   // the guest takes the first that works
+    let timer = 0;
+    l.onclose = () => {
+      clearTimeout(timer);
+      if (l === courting) courting = null;
+      if (l === line) { line = null; dialAt = now() - N.dialEvery + 300; set(search()); }
+    };
+    if (host) { timer = setTimeout(() => l !== line && l.close(), 12000); l.onmessage = (m) => (l === line ? receive(m) : checkHello(l, m)); return; }
+    courting = l; courtAt = now();
+    l.onmessage = (m) => (l === line ? receive(m) : checkWelcome(l, m));
+    l.send({ k: 'hello', v: VERSION, key });
   }
-  function adopt(c, again) {
-    if (conn !== c) hangUp();
-    conn = c; fast = openFast(c); heard = now(); peerAway = false; greeted = true;
-    everReady = true; set('ready', null);
+  function checkHello(l, m) {
+    if (!m || m.k !== 'hello' || typeof m.key !== 'string' || m.key.length > 40 || closed) return;
+    const refuse = (why) => { l.send({ k: why }); setTimeout(() => l.close(), 1500); };
+    if (m.v !== VERSION) return refuse('old');
+    const seatTaken = seat && seat !== m.key && (status === 'ready' || (status === 'lost' && now() - heard < N.seatFree));
+    if (seatTaken) return refuse('full');
+    const again = seat !== null; seat = m.key;
+    l.send({ k: 'welcome', v: VERSION, key });
+    adopt(l, again);
+  }
+  function checkWelcome(l, m) {
+    if (!m || closed || l !== courting) return;
+    if (m.k === 'full' || m.k === 'old') { set(m.k); l.close(); stopDialing(); hub?.use('off'); return; }
+    if (m.k !== 'welcome' || typeof m.key !== 'string') return;
+    const again = seat === m.key; seat = m.key;
+    courting = null; stopDialing();
+    adopt(l, again);
+  }
+  function adopt(l, again) {
+    const old = line; line = l; if (old && old !== l) old.close();
+    heard = readyAt = now(); peerAway = false; rtt = null; everReady = true; backup = l.kind === 'relay';
+    set('ready', null);
     if (document.hidden || away) send({ k: 'away' });
     emit('join', { again });
   }
@@ -117,65 +189,26 @@ function createRoom(role, code, { token = randomText(16, 'abcdefghijkmnpqrstuvwx
     else if (m.k === 'pong') { const d = now() - m.t; if (d >= 0 && d < 10000) rtt = rtt === null ? d : rtt + (d - rtt) * 0.2; }
     else if (m.k === 'away') { peerAway = true; emit('change'); }
     else if (m.k === 'back') { peerAway = false; emit('change'); }
-    else if (m.k === 'bye') { hangUp(); set('left', null); }
+    else if (m.k === 'bye') { set('left', null); line?.close(); }
     else emit('message', m);
-  }
-  const dropped = (c) => () => { if (c === conn) { conn = null; fast = null; dialAt = now() - N.dialEvery + 300; set(search()); } };
-
-  function greet(c) {                    // host: a stranger until it has said a proper hello
-    if (c.serialization !== 'json') return c.close();
-    const timer = setTimeout(() => c.close(), 12000);
-    c.on('error', () => {}); c.on('close', dropped(c));
-    c.on('data', (m) => {
-      if (c === conn) return receive(m);
-      if (!m || m.k !== 'hello' || typeof m.key !== 'string' || m.key.length > 40 || closed) return;
-      clearTimeout(timer);
-      const refuse = (why) => { c.send({ k: why }); setTimeout(() => c.close(), 1500); };
-      if (m.v !== VERSION) return refuse('old');
-      const seatTaken = seat && seat !== m.key && (status === 'ready' || (status === 'lost' && now() - heard < N.seatFree));
-      if (seatTaken) return refuse('full');
-      const again = seat !== null; seat = m.key;
-      c.send({ k: 'welcome', v: VERSION, key });
-      adopt(c, again);
-    });
-  }
-  function dial(t) {                     // guest
-    dialAt = t;
-    const c = peer.connect(ID + code, { reliable: true, serialization: 'json' });
-    if (!c) return;
-    conn = c; greeted = false;
-    let hostKey = false;
-    c.on('error', () => {}); c.on('close', dropped(c));
-    c.on('open', () => c.send({ k: 'hello', v: VERSION, key }));
-    c.on('data', (m) => {
-      if (c !== conn) return;
-      if (hostKey) return receive(m);
-      if (!m || closed) return;
-      if (m.k === 'full' || m.k === 'old') { set(m.k); hangUp(); return; }
-      if (m.k !== 'welcome' || typeof m.key !== 'string') return;
-      hostKey = true;
-      const again = seat === m.key; seat = m.key;
-      adopt(c, again);
-    });
   }
 
   function tick() {
     if (closed || FINAL.includes(status)) return;
     const t = now(), slept = t - ticked > 2000; ticked = t;
-    if (slept) heard = Math.max(heard, t - N.quiet + 1200);   // this phone was asleep: the old line may still be good
-    keepBroker(t);
-    const talking = status === 'ready' || (status === 'lost' && conn && conn.open);
-    if (talking && t - pinged > N.ping) { pinged = t; send({ k: 'ping', t }); }
-    if (status === 'ready' && t - heard > N.quiet) set('lost', null);
+    if (slept) { heard = Math.max(heard, t - N.quiet + 1200); if (backup || status !== 'ready') hub?.renew(); }   // this phone was asleep: the old line may still be good
+    keepBroker(t); routes(t);
+    const quiet = line?.kind === 'relay' ? N.quietRelay : N.quiet;
+    if (line && t - pinged > N.ping) { pinged = t; send({ k: 'ping', t }); }
+    if (status === 'ready' && t - heard > quiet) set('lost', null);
     if (host) return;
-    if (status === 'lost' && conn && t - heard > N.redial && t - dialAt > N.redial) hangUp();
-    if (conn && !greeted && t - dialAt > N.dialTime) {                                   // rang, but never got through
-      const answered = !!conn.peerConnection?.remoteDescription;
-      hangUp();
-      set(search(), answered ? 'path' : 'absent');
+    if (status === 'lost' && line && t - heard > N.redial) line.close();
+    if (courting && t - courtAt > 5000) courting.close();
+    if (dialing && t - dialAt > N.dialTime) {                                              // rang, but never got through
+      const answered = !!dialing.peerConnection?.remoteDescription;
+      stopDialing(); set(search(), answered ? 'path' : 'absent');
     }
-    if (!conn && status !== 'left' && peer && peer.open && t - dialAt > N.dialEvery) dial(t);
-    else if (!conn && status === 'left' && peer && peer.open && t - dialAt > N.dialEvery * 2) dial(t);
+    if (!line && !dialing && !courting && peer && peer.open && t - dialAt > N.dialEvery * (status === 'left' ? 2 : 1)) dial(t);
   }
 
   // ---- sending. `lag` (testing) holds everything back by that many ms, in order
@@ -185,33 +218,28 @@ function createRoom(role, code, { token = randomText(16, 'abcdefghijkmnpqrstuvwx
     const at = Math.max(lastOut, now() + lag * (0.9 + Math.random() * 0.3)); lastOut = at;
     setTimeout(fn, at - now());
   }
-  function send(m) { const c = conn; later(() => { try { if (c && c.open) c.send(m); } catch { /* the tick notices */ } }); }
-  function sendFast(m) {
-    const c = conn, ch = fast;
-    later(() => {
-      try {
-        if (ch && ch.readyState === 'open') { if (ch.bufferedAmount < 20000) ch.send(JSON.stringify(m)); }
-        else if (c && c.open && c.dataChannel.bufferedAmount < 8000) c.send(m);
-      } catch { /* the tick notices */ }
-    });
-  }
+  const through = (how) => (m) => { const l = line; later(() => { try { if (l && l.open) l[how](m); } catch { /* the tick notices */ } }); };
+  const send = through('send'), sendFast = through('sendFast');
 
   function start() {
-    loadPeer().then((l) => { lib = l; if (!l.util.supports.data) return set('unsupported'); tick(); })
-      .catch(() => { set(search(), 'broker'); setTimeout(() => closed || start(), 3000); });
+    loadPeer().then((l) => { lib = l; if (!l.util.supports.data && !hub) return set('unsupported'); tick(); })
+      .catch(() => { setTimeout(() => closed || start(), 3000); });
   }
   start();
   const timer = setInterval(tick, N.tick);
 
   return {
     role, on(name, fn) { (handlers[name] ||= []).push(fn); },
-    get code() { return code; }, get token() { return token; },
-    get link() { return `${location.origin}${location.pathname}?room=${code}`; },
+    get code() { return code; }, get token() { return token; }, get secret() { return secret; },
+    // the part after # is never sent to a web server
+    get link() { return `${location.origin}${location.pathname}?room=${code}#k=${secret}`; },
     get status() { return status; }, get trouble() { return trouble; }, get rtt() { return rtt; },
+    get route() { return line ? line.kind : null; }, get broker() { return line?.broker || null; },
+    get snapEvery() { return line?.kind === 'relay' ? N.snapRelay : N.snapEvery; },
     get peerAway() { return peerAway; },
     get live() { return status === 'ready' && !peerAway; },   // both phones are here right now
     send, sendFast,
-    // the page went to the background or came back. Phones cut sockets without telling, so the broker line is made new.
+    // the page went to the background or came back. Phones cut sockets without telling, so the broker lines are made new.
     setAway(v, hiddenFor = 0) {
       if (closed || away === v) return;
       away = v; send({ k: v ? 'away' : 'back' });
@@ -220,18 +248,20 @@ function createRoom(role, code, { token = randomText(16, 'abcdefghijkmnpqrstuvwx
     wake(hiddenFor = 3000) {                                  // back from the background, or back online
       if (closed) return;
       heard = Math.max(heard, now() - N.quiet + 1200);        // give the old line a moment before calling it lost
-      if (hiddenFor > 2500 && peer && !peer.destroyed && !peer.disconnected) { try { peer.disconnect(); } catch { /* down */ } }
+      if (hiddenFor > 2500) {
+        if (peer && !peer.destroyed && !peer.disconnected) { try { peer.disconnect(); } catch { /* down */ } }
+        hub?.renew();
+      }
       brokerAt = -1e9; dialAt = Math.min(dialAt, now() - N.dialEvery);
       tick();
     },
     close() {
       if (closed) return;
       send({ k: 'bye' }); closed = true; clearInterval(timer);
-      const p = peer; setTimeout(() => { try { p?.destroy(); } catch { /* gone */ } }, 300 + lag);
+      const p = peer; setTimeout(() => { hub?.close(); try { p?.destroy(); } catch { /* gone */ } }, 300 + lag);
       status = 'closed';
     },
-    _break() { const c = conn; if (c) c.peerConnection.close(); },  // testing: the network disappears under the game
-    get _pair() { return conn?.peerConnection || null; },
+    _break(ms = 0) { if (line?.kind === 'relay') hub.renew(ms); else line?._break(); },   // testing: the network disappears under the game
   };
 }
 
@@ -292,7 +322,7 @@ export function createHostFeed(room, getMatch) {
     setOpen(v) { open = v; },
     frame(t, info) {
       if (room.status !== 'ready' || !getMatch()) return;
-      if (t - sentAt < (urgent ? 12 : N.snapEvery - 4)) return;
+      if (t - sentAt < (urgent ? 12 : room.snapEvery - 4)) return;
       sentAt = t; urgent = false;
       room.sendFast(snapshot(t, info));
     },
@@ -357,7 +387,8 @@ export function createRemoteMatch(room, first) {
     balls: [], play: null, bar: null, save: null, ask: null,
   };
   const byId = new Map(state.chars.map((c) => [c.id, c]));
-  let snaps = [], queue = [], clock = null, offsets = [], seq = 0, shown = null, hold = 0, pending = [], matchNo = -1, delay = 90;
+  let snaps = [], queue = [], clock = null, offsets = [], seq = 0, shown = null, hold = 0, pending = [], matchNo = -1, delay = 90, gap = N.snapEvery, before = null, drawn = 0;
+  const errors = new Map();
 
   room.on('join', () => { snaps = []; clock = null; offsets = []; seq = 0; pending = []; });
   room.on('message', (m) => {
@@ -367,6 +398,7 @@ export function createRemoteMatch(room, first) {
         const last = snaps[snaps.length - 1];
         offsets.push([t, t - s.w]); while (offsets.length > 60) offsets.shift();
         if (last && s.w <= last.w) return;                     // overtaken on the way
+        if (last) gap += (Math.min(300, s.w - last.w) - gap) * 0.1;
         snaps.push(s); if (snaps.length > 60) snaps.shift();
       } else if (m.k === 'e') {
         const w = num(m.w, 0, 1e12), n = int(m.n, 0, 1e6);
@@ -380,34 +412,75 @@ export function createRemoteMatch(room, first) {
     let min = Infinity; const all = offsets.map((o) => o[1]);
     for (const o of all) min = Math.min(min, o);
     const late = all.map((o) => o - min).sort((a, b) => a - b)[Math.floor(all.length * 0.9)] || 0;
-    const want = Math.max(N.delayMin, Math.min(N.delayMax, N.snapEvery + 12 + late));
+    // Pictures are far apart on the backup route: there it draws almost up to date and carries motion forward (ahead) instead.
+    const want = room.route === 'relay' ? Math.max(30, Math.min(120, late * 0.6)) : Math.max(N.delayMin, Math.min(N.delayMax, gap + 12 + late));
     delay += (want - delay) * 0.02;
     return t - min - delay;
   }
   const mix = (a, b, k) => a + (b - a) * k;
+  const curve = (a, da, b, db, k) => { const k2 = k * k, k3 = k2 * k; return (2 * k3 - 3 * k2 + 1) * a + (k3 - 2 * k2 + k) * da + (3 * k2 - 2 * k3) * b + (k3 - k2) * db; };
   const turn = (a, b, k) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k;
 
-  function show(a, b, k, late) {
+  // What picture `a` looks like `late` seconds later, from its own speeds and the picture before it.
+  function ahead(a, late) {
+    const moving = !a.hold && (a.phase === 'rally' || a.phase === 'serve');
+    const t = moving ? late * a.timeScale : 0, p = before && before.n === a.n && a.t - before.t > 0.03 && a.t - before.t < 0.4 ? before : null, h = p ? a.t - p.t : 1;
+    if (!t) return a;
+    const chars = a.chars.map((c, i) => {
+      const o = p && p.chars[i], vx = o ? (c.x - o.x) / h : 0, vz = o ? (c.z - o.z) / h : 0, v = Math.hypot(vx, vz), s = Math.min(t, 0.2);
+      return v > 0.3 && v < 9 && c.mode === 'run' ? { ...c, x: c.x + vx * s, z: c.z + vz * s } : c;
+    });
+    const flight = a.play ? Math.min(t, a.play.contactIn) : t;                  // the next touch is news: the ball waits for it in the hands
+    const balls = a.phase !== 'rally' ? a.balls : a.balls.map((q) => {
+      const o = p && p.balls.find((x) => x.id === q.id), g = o && Math.abs(o.vx - q.vx) + Math.abs(o.vz - q.vz) < 0.3 ? Math.max(-14, Math.min(-3, (q.vy - o.vy) / h)) : -8;
+      return { ...q, x: q.x + q.vx * flight, y: Math.max(0.28, q.y + q.vy * flight + g * flight * flight / 2), z: q.z + q.vz * flight, vy: q.vy + g * flight,
+        landing: q.landing && { ...q.landing, u: Math.min(1, q.landing.u + (o && o.landing ? Math.max(0, (q.landing.u - o.landing.u) / h) * t : 0)) } };
+    });
+    let bar = a.bar;
+    const o = p && p.bar;
+    if (bar && !bar.stopped && o && o.charId === bar.charId && o.kind === bar.kind) {
+      const m = bar.marker + (bar.marker - o.marker) / h * t;
+      bar = { ...bar, marker: bar.kind === 'attack' ? Math.max(0, Math.min(1, m)) : m > 1 ? 2 - m : Math.abs(m) };
+    }
+    return { ...a, t: a.t + t, chars, balls, bar, play: a.play && { ...a.play, contactIn: Math.max(0, a.play.contactIn - t) } };
+  }
+
+  function show(a, b, k, dt) {
     Object.assign(state, { phase: a.phase, serving: a.serving, timeScale: a.timeScale, time: b ? mix(a.t, b.t, k) : a.t, ask: a.ask });
     state.score.player = a.score.player; state.score.rival = a.score.rival;
+    const fade = Math.exp(-dt * 14), news = a.w !== drawn;       // a new picture never makes anybody jump: the difference fades out
+    drawn = a.w;
+    const settle = (id, o, limit) => {
+      let e = errors.get(id); if (!e) errors.set(id, e = { x: 0, y: 0, z: 0, at: null });
+      if (news && e.at) { const d = { x: e.at.x - o.x, y: e.at.y - o.y, z: e.at.z - o.z }, l = Math.hypot(d.x, d.y, d.z); if (l < limit) Object.assign(e, d); else e.x = e.y = e.z = 0; }
+      e.x *= fade; e.y *= fade; e.z *= fade;
+      o.x += e.x; o.y += e.y; o.z += e.z; e.at = { x: o.x, y: o.y, z: o.z };
+    };
     a.chars.forEach((p, i) => {
       const c = byId.get(guestId(i)), q = b ? b.chars[i] : p, jump = Math.hypot(q.x - p.x, q.z - p.z) > 1.4;
       c.x = jump ? p.x : mix(p.x, q.x, k); c.y = mix(p.y, q.y, k); c.z = jump ? p.z : mix(p.z, q.z, k); c.yaw = turn(p.yaw, q.yaw, k);
       c.mode = p.mode; c.modeSeq = p.modeSeq; c.modeDur = p.modeDur; c.status = p.status; c.frozen = p.status === 'frozen' ? 1 : 0;
+      settle(c.id, c, 1);
     });
     state.balls = a.balls.map((p) => {
       const q = b && b.balls.find((x) => x.id === p.id), far = q && Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) > 2.5;
       const out = { ...p };
-      if (q && !far) { for (const v of ['x', 'y', 'z', 'vx', 'vy', 'vz']) out[v] = mix(p[v], q[v], k); if (p.landing && q.landing) out.landing = { ...p.landing, u: mix(p.landing.u, q.landing.u, k) }; }
-      else if (!q && late > 0 && a.phase === 'rally' && !a.hold) { out.x += p.vx * late; out.y = Math.max(0.28, p.y + p.vy * late); out.z += p.vz * late; }
+      if (q && !far) {
+        const h = b.t - a.t;                                     // match seconds between the two pictures: a curve that keeps both speeds
+        for (const v of ['x', 'y', 'z']) out[v] = h > 0.03 && h < 0.4 && !b.hold ? curve(p[v], p['v' + v] * h, q[v], q['v' + v] * h, k) : mix(p[v], q[v], k);
+        for (const v of ['vx', 'vy', 'vz']) out[v] = mix(p[v], q[v], k);
+        if (p.landing && q.landing) out.landing = { ...p.landing, u: mix(p.landing.u, q.landing.u, k) };
+      }
+      settle('ball' + p.id, out, 1.6);
       return out;
     });
+    for (const id of errors.keys()) if (id.startsWith('ball') && !a.balls.some((q) => 'ball' + q.id === id)) errors.delete(id);
     state.play = a.play && { ...a.play };
     const ab = a.bar, bb = b && b.bar;
     state.bar = ab && { ...ab, marker: bb && bb.charId === ab.charId && bb.kind === ab.kind && !ab.stopped && !bb.stopped ? mix(ab.marker, bb.marker, k) : ab.marker };
     state.save = a.save && { ...a.save };
     hold = a.hold;
-    pending = pending.filter((p) => p.s > a.ack && now() - p.at < 1500);   // the host has seen it: its picture counts again
+    pending = pending.filter((p) => p.s > a.ack && now() - p.at < 2500);   // the host has seen it: its picture counts again
     for (const p of pending) p.apply();
   }
 
@@ -419,7 +492,7 @@ export function createRemoteMatch(room, first) {
 
   return {
     state, remote: true,
-    get hold() { return hold; }, get delay() { return delay; }, get no() { return matchNo; },
+    get hold() { return hold; }, get delay() { return delay; }, get no() { return matchNo; }, get _offsets() { return offsets; },
     start() {},
     step(dt) {
       if (!snaps.length) return [];
@@ -428,9 +501,10 @@ export function createRemoteMatch(room, first) {
       else clock += dt * 1000 * (1 + Math.max(-0.15, Math.min(0.15, (want - clock) / 150)));
       let i = 0;
       while (i + 1 < snaps.length && snaps[i + 1].w <= clock) i++;
-      if (i > 0) snaps.splice(0, i);
+      if (i > 0) { before = snaps[i - 1]; snaps.splice(0, i); }
       const a = snaps[0], b = snaps[1] || null;
-      show(a, b, b ? Math.max(0, Math.min(1, (clock - a.w) / (b.w - a.w))) : 0, Math.min(0.12, Math.max(0, (clock - a.w) / 1000)));
+      if (b) show(a, b, Math.max(0, Math.min(1, (clock - a.w) / (b.w - a.w))), dt);
+      else show(ahead(a, Math.min(0.3, Math.max(0, (clock - a.w) / 1000))), null, 0, dt);
       shown = a; matchNo = a.n;
       const out = [];
       while (queue.length && (queue[0].w <= a.w + 2 || queue[0].w < clock - 150)) out.push(queue.shift().e);
