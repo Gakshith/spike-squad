@@ -1,6 +1,6 @@
 // Usage: node tools/rig/verify_three.mjs models/*.glb
 // Loads each GLB with the vendored three.js r187 GLTFLoader in Node (image decode stubbed), then checks
-// the skeleton, the five clip names/durations, rest-pose bounds (feet at y=0, facing +z) and that every
+// the skeleton, the clip names/durations, rest-pose bounds (feet at y=0, facing +z) and that every
 // clip samples to finite bone transforms.
 import { readFileSync } from 'node:fs';
 
@@ -13,7 +13,9 @@ globalThis.createImageBitmap = async (blob) => ({ width: 1024, height: 1024, clo
 const THREE = await import('../../vendor/three.module.js');
 const { GLTFLoader } = await import('../../vendor/jsm/loaders/GLTFLoader.js');
 
-const WANT = { idle: [1.4, 1.8], run: [0.4, 0.6], hit: [0.39, 0.42], cheer: [0.9, 1.1], sad: [1.8, 2.2] };
+const WANT = { idle: [1.4, 1.8], run: [0.4, 0.6], hit: [0.39, 0.42], cheer: [0.9, 1.1], sad: [1.8, 2.2],
+  ready: [1.1, 1.3], serveHold: [1.5, 1.7], dig: [0.6, 0.7], set: [0.6, 0.7], spike: [0.9, 1.1], serve: [0.9, 1.1], block: [0.9, 1.1], dive: [0.9, 1.1] };
+const MAX_KB = 900, MAX_TRIS = 12400;
 let fail = 0;
 for (const file of process.argv.slice(2)) {
   const buf = readFileSync(file);
@@ -27,6 +29,8 @@ for (const file of process.argv.slice(2)) {
   });
   if (!skinned) errs.push('no SkinnedMesh');
   if (bones !== 22) errs.push('bones ' + bones);
+  if (buf.length / 1024 > MAX_KB) errs.push('file over ' + MAX_KB + ' KB');
+  if (tris > MAX_TRIS) errs.push('tris ' + tris);
   if (!tex) errs.push('no base colour texture');
   const clips = Object.fromEntries(gltf.animations.map((c) => [c.name, c]));
   for (const [n, [lo, hi]] of Object.entries(WANT)) {

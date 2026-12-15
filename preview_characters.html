@@ -4,24 +4,28 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Spike Squad — characters preview</title>
+<link rel="icon" href="data:,">
 <style>
   html, body { margin: 0; height: 100%; background: #1b2233; overflow: hidden; font: 600 12px/1.3 system-ui, sans-serif; color: #e8eefc; }
   #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-  #hud { position: fixed; left: 8px; top: 6px; padding: 4px 8px; background: rgba(10, 14, 24, .55); border-radius: 6px; }
+  #hud { position: fixed; left: 10px; top: 8px; padding: 4px 9px; background: rgba(10, 14, 24, .6); border-radius: 7px; }
   #err { color: #ff8a8a; white-space: pre-wrap; }
-  #ports { position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; gap: 10px; padding: 8px; background: linear-gradient(to top, rgba(12, 16, 28, .85), rgba(12, 16, 28, 0)); }
+  #nav { position: fixed; left: 0; right: 0; bottom: 10px; display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; padding: 0 10px; }
+  #nav a { color: #e8eefc; text-decoration: none; padding: 5px 9px; border-radius: 7px; background: rgba(10, 14, 24, .6); }
+  #nav a.on { background: #fff; color: #16203a; }
+  .lab { position: fixed; left: 0; top: 0; color: #2a2112; font-size: 13px; pointer-events: none; }
+  #ports { display: none; }
   #ports figure { margin: 0; text-align: center; }
-  #ports img { display: block; width: 88px; height: 88px; border-radius: 14px; background: radial-gradient(circle at 50% 38%, #3d4f7a, #1d2640 72%); box-shadow: 0 2px 8px rgba(0,0,0,.4); }
-  #ports figcaption { margin-top: 2px; font-size: 11px; opacity: .85; }
-  body.portraits #c, body.portraits #hud { display: none; }
-  body.portraits #ports { inset: 0; flex-wrap: wrap; align-content: center; gap: 18px; background:
-    repeating-conic-gradient(#2a3246 0 25%, #222a3c 0 50%) 0 0 / 24px 24px; }
-  body.portraits #ports img { width: 160px; height: 160px; background: transparent; box-shadow: none; outline: 1px dashed rgba(255,255,255,.18); }
+  #ports img { display: block; width: 160px; height: 160px; border-radius: 18px; background: linear-gradient(#41527d, #202b49); }
+  #ports figcaption { margin-top: 4px; opacity: .85; }
+  body.portraits #c { display: none; }
+  body.portraits #ports { position: fixed; inset: 0; display: grid; grid-template-columns: repeat(6, 160px); justify-content: center; align-content: center; gap: 18px; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
 <div id="hud"><div id="info"></div><div id="err"></div></div>
+<nav id="nav"></nav>
 <div id="ports"></div>
 <script type="module">
 const errEl = document.getElementById('err');
@@ -33,16 +37,28 @@ window.addEventListener('unhandledrejection', (e) => report('REJ ' + (e.reason &
 const THREE = await import('./vendor/three.module.js');
 const { KINDS, createCharacter, renderPortrait, createBall, createFx, MODEL_OPTIONS } = await import('./src/characters.js');
 
-const q = new URLSearchParams(location.search);
-const MODE = q.get('mode') || 'idle';
-const RING = q.get('ring') || 'none';
-const DIM = q.get('dim') === '1' ? 1 : 0;
-const CAM = q.get('cam') || 'front';
-const PAUSE = q.has('pause') ? parseFloat(q.get('pause')) : Infinity;
-const VIEW = q.get('view') || 'scene';
-// glb=1: swap in models/<kind>.glb when present (window.__GLB_URLS lets a test harness point elsewhere)
-MODEL_OPTIONS.enabled = q.get('glb') === '1';
-if (MODEL_OPTIONS.enabled && window.__GLB_URLS) Object.assign(MODEL_OPTIONS.urls, window.__GLB_URLS);
+// URL flags: view = team | modes | balls | portraits | perf
+//   team:  every character on both teams in `mode`, replayed every 1.6 s (u=0.4 freezes a one-shot at the contact)
+//   modes: one column per mode, one row per character, each with the ball at its contract height
+//   glb=0 forces the procedural bodies, clips=0 poses GLB bones instead of playing clips
+//   side=<degrees> turns everyone, badge=1, dim=1, who=milo,ember, team=rival, pause=<s> stops time, cam=game
+const q = new URLSearchParams(location.search), num = (k, d) => (q.has(k) ? parseFloat(q.get(k)) : d);
+const LOOP = ['idle', 'ready', 'run', 'serveHold', 'frozen', 'cheer', 'sad'], ONCE = ['dig', 'set', 'spike', 'serve', 'block', 'dive'];
+const BALL = createCharacter.ballAt;
+const STYLES = ['plain', 'clean', 'fire', 'ice', 'twin', 'heavy', 'ghost', 'steam', 'meteor', 'phantom'];
+const VIEW = q.get('view') || 'team', MODE = q.get('mode') || 'idle', U = num('u', NaN), CAM = q.get('cam') || 'front';
+const PAUSE = num('pause', Infinity), SIDE = THREE.MathUtils.degToRad(num('side', 0)), DIM = num('dim', 0), BADGE = q.get('badge') === '1';
+const WHO = (q.get('who') || KINDS.map((k) => k.id).join()).split(','), TEAMS = q.get('team') ? [q.get('team')] : ['player', 'rival'];
+MODEL_OPTIONS.enabled = q.get('glb') !== '0';
+if (q.get('clips') === '0') MODEL_OPTIONS.clips = false;
+if (window.__GLB_URLS) Object.assign(MODEL_OPTIONS.urls, window.__GLB_URLS);
+
+const nav = document.getElementById('nav');
+for (const [label, search] of [...[...LOOP, ...ONCE].map((m) => [m, 'view=team&mode=' + m]), ['all modes', 'view=modes'], ['balls', 'view=balls'], ['portraits', 'view=portraits'], ['12 on court', 'view=perf']]) {
+  const a = document.createElement('a'); a.textContent = label; a.href = '?' + search + (MODEL_OPTIONS.enabled ? '' : '&glb=0');
+  if (search === (VIEW === 'team' ? 'view=team&mode=' + MODE : 'view=' + VIEW)) a.className = 'on';
+  nav.append(a);
+}
 
 const canvas = document.getElementById('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -50,142 +66,148 @@ renderer.setPixelRatio(Math.min(2, devicePixelRatio));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
-
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x9fd3f2);
-scene.add(new THREE.HemisphereLight(0xe6f3ff, 0x55703a, 1.25));
-const sun = new THREE.DirectionalLight(0xfff3e0, 2.6);
-sun.position.set(4, 10, 6);
-sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 1, far: 30 });
+scene.background = new THREE.Color(0xa9d4ec);
+scene.add(new THREE.HemisphereLight(0xe6f3ff, 0x8a7a5a, 1.3));
+const sun = new THREE.DirectionalLight(0xfff0dc, 2.7);
+sun.position.set(5, 11, 7); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13, near: 1, far: 40 });
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
 scene.add(sun);
-
-// grass with mowing stripes
-const gc = document.createElement('canvas'); gc.width = gc.height = 256;
-const g = gc.getContext('2d');
-for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? '#7cc653' : '#72bd4b'; g.fillRect(0, i * 32, 256, 32); }
-const gt = new THREE.CanvasTexture(gc); gt.colorSpace = THREE.SRGBColorSpace; gt.wrapS = gt.wrapT = THREE.RepeatWrapping; gt.repeat.set(3, 3);
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.MeshStandardMaterial({ map: gt, roughness: 0.95 }));
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshStandardMaterial({ color: 0xd9b77e, roughness: 0.95 }));
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
 scene.add(ground);
+const fx = createFx(scene);
 
-const CLOSE = CAM === 'closeup' || CAM === 'closeback';
-const camera = new THREE.PerspectiveCamera(CAM === 'game' ? 36 : CLOSE ? 24 : 32, 1, 0.1, 100);
-if (CLOSE) {
-  camera.position.set(0, CAM === 'closeback' ? 1.55 : 1.25, 1.4 + 4.1);
-  camera.lookAt(0, 1.02, 1.4);
-} else if (CAM === 'game') {
-  const el = THREE.MathUtils.degToRad(62), d = 15.5, target = new THREE.Vector3(0, 0, 0.9);
-  camera.position.set(0, target.y + d * Math.sin(el), target.z + d * Math.cos(el));
-  camera.lookAt(target);
-} else {
-  camera.position.set(0, 3.4, 16.5);
-  camera.lookAt(0, 0.75, 0.6);
+const chars = [], balls = [];
+const put = (kind, team, mode, x, z, yaw) => {
+  const c = createCharacter(kind, team);
+  c.group.position.set(x, 0, z); c.group.rotation.y = yaw; c.setDim(DIM); c.setBadge(BADGE);
+  scene.add(c.group);
+  const o = { c, mode, x, z, next: 0, ball: null };
+  if (BALL[mode] && VIEW !== 'perf') { const b = createBall(); o.ball = b; scene.add(b.group); }
+  chars.push(o); return o;
+};
+const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 200);
+let box = [0, 1, 0, 5, 3]; // look-at x y z, width and height to fit
+
+if (VIEW === 'modes') {
+  const modes = q.get('modes') ? q.get('modes').split(',') : [...LOOP, ...ONCE];
+  const dx = 2.1, dy = 4.1;
+  WHO.forEach((k, r) => modes.forEach((m, i) => {
+    const o = put(k, TEAMS[r % TEAMS.length], m, (i - (modes.length - 1) / 2) * dx, 0, SIDE);
+    const lift = new THREE.Group(); lift.position.y = (WHO.length - 1 - r) * dy; // rows stand on their own shelf
+    const shelf = new THREE.Mesh(new THREE.BoxGeometry(dx * 0.96, 0.06, 2.6), ground.material); shelf.position.set(o.x, -0.03, 0.3); shelf.receiveShadow = true;
+    lift.add(shelf, o.c.group); if (o.ball) lift.add(o.ball.group); scene.add(lift);
+  }));
+  ground.visible = false;
+  Object.assign(sun.shadow.camera, { left: -18, right: 18, top: 18, bottom: -18, far: 70 }); sun.position.set(8, 34, 22);
+  box = [0, ((WHO.length - 1) * dy + 3.1) / 2, 0, modes.length * dx + 0.3, WHO.length * dy];
+} else if (VIEW === 'perf') {
+  const P = [[-3, 2], [0, 2], [3, 2], [-3, 6.8], [0, 7.2], [3, 6.8]];
+  KINDS.forEach((k, i) => { put(k.id, 'player', ['ready', 'run', 'set', 'idle', 'dig', 'ready'][i], P[i][0], P[i][1], Math.PI); put(k.id, 'rival', ['block', 'spike', 'ready', 'run', 'ready', 'idle'][i], -P[i][0], -P[i][1], 0); });
+  ground.material.color.set(0xd8a860);
+} else if (VIEW === 'balls') {
+  box = [0, 0.4, 0, 13, 6.4];
+} else if (VIEW === 'team') {
+  for (const team of TEAMS) WHO.forEach((k, i) => {
+    const front = team === 'player' || TEAMS.length === 1;
+    put(k, team, MODE, (i - (WHO.length - 1) / 2) * 1.75 + (front ? 0 : 0.4), front ? 1.6 : -2.4, CAM === 'game' && team === 'player' ? Math.PI : SIDE);
+  });
+  box = [0, 1.42, 0, WHO.length * 1.75 + 1.4, 3.9];
 }
 
-// characters: player row in front (z>0), rival row behind
-const chars = [];
-KINDS.forEach((k, i) => {
-  for (const team of CLOSE ? ['player'] : ['player', 'rival']) {
-    const c = createCharacter(k.id, team);
-    const front = team === 'player';
-    c.group.position.set((i - 2) * 2.1 + (front ? -0.5 : 0.55), 0, front ? 1.4 : -1.8);
-    // game view: players face the net (-z) so we see their backs; rivals face the camera
-    c.group.rotation.y = CAM === 'game' && front ? Math.PI : 0;
-    if (CLOSE) { c.group.position.x = [-1.95, -0.98, 0, 1.03, 2.02][i]; c.group.rotation.y = CAM === 'closeback' ? Math.PI : (i - 2) * -0.12; }
-    c.setMode(MODE === 'hit' ? 'idle' : MODE);
-    c.setRing(RING);
-    c.setDim(DIM);
-    scene.add(c.group);
-    chars.push(c);
-  }
+// flying balls, one per style
+const flyers = VIEW !== 'balls' ? [] : STYLES.map((s, i) => {
+  const b = createBall(); b.setStyle(s); scene.add(b.group);
+  const land = fx.createLanding(), shadow = fx.createShadow();
+  const label = document.createElement('div'); label.className = 'lab'; label.textContent = s; document.body.append(label);
+  return { b, s, land, shadow, label, x: (i - 4.5) * 1.2, t: i * 0.13 };
 });
-
-// balls + fx
-const fx = createFx(scene);
-const STYLES = ['plain', 'fire', 'ice', 'twin', 'heavy', 'ghost'];
-const balls = STYLES.map((s, i) => {
-  const b = createBall(); b.setStyle(s);
-  const home = new THREE.Vector3((i - 2.5) * 1.75, 0.75, 3.7);
-  scene.add(b.group);
-  b.group.visible = !CLOSE;
-  const marker = fx.createMarker();
-  marker.setVisible(!CLOSE);
-  marker.group.position.set(home.x, 0, home.z);
-  const shadow = fx.createShadow();
-  shadow.group.visible = !CLOSE;
-  return { b, s, home, marker, shadow };
-});
+const FX_COLOR = { plain: 0xffffff, clean: 0xffc93c, fire: 0xff7a1a, ice: 0x7fd8ff, twin: 0xb57bff, heavy: 0xb9a98e, ghost: 0x5ff0c8, steam: 0xffc9ae, meteor: 0xff5a14, phantom: 0x9a8cff };
 
 // portraits
-const ports = document.getElementById('ports');
-const teams = VIEW === 'portraits' ? ['player', 'rival'] : ['player'];
-const portraitImgs = [];
-for (const team of teams) for (const k of KINDS) {
-  const fig = document.createElement('figure');
-  const img = document.createElement('img');
-  img.src = renderPortrait(renderer, k.id, team, 160);
-  portraitImgs.push([img, k.id, team]);
-  img.alt = k.name;
-  const cap = document.createElement('figcaption'); cap.textContent = k.name;
-  fig.append(img, cap); ports.append(fig);
+const ports = document.getElementById('ports'), portraits = [];
+if (VIEW === 'portraits') {
+  document.body.classList.add('portraits');
+  for (const team of ['player', 'rival']) for (const k of KINDS) {
+    const fig = document.createElement('figure'), img = document.createElement('img'), cap = document.createElement('figcaption');
+    img.alt = k.name; cap.textContent = k.name; fig.append(img, cap); ports.append(fig);
+    portraits.push(() => { img.src = renderPortrait(renderer, k.id, team, 160); });
+  }
 }
-if (VIEW === 'portraits') document.body.classList.add('portraits');
-if (CLOSE) ports.style.display = 'none';
 
 function resize() {
   const w = innerWidth, h = innerHeight;
   renderer.setSize(w, h, false);
-  camera.aspect = w / h; camera.updateProjectionMatrix();
+  camera.aspect = w / h;
+  if (CAM === 'game' || VIEW === 'perf') {
+    const el = THREE.MathUtils.degToRad(58), need = VIEW === 'perf' ? [11, 21] : [12, 9];
+    camera.fov = 34;
+    const tan = Math.tan(THREE.MathUtils.degToRad(17)), d = Math.max(need[0] / (2 * tan * camera.aspect), need[1] * Math.sin(el) / (2 * tan));
+    camera.position.set(0, d * Math.sin(el), d * Math.cos(el)); camera.lookAt(0, 0, 0);
+  } else {
+    const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), d = Math.max(box[3] / (2 * tan * camera.aspect), box[4] / (2 * tan)) * num('zoom', 1) + 1.5;
+    camera.position.set(box[0], box[1] + d * ({ modes: 0.03, balls: 0.75 }[VIEW] ?? 0.1), d); camera.lookAt(box[0], box[1], 0);
+  }
+  camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize); resize();
 
-const info = document.getElementById('info');
-let last = performance.now() / 1000, t = 0, nextHit = 1, nextWave = 0.8;
-let portraitsFresh = !MODEL_OPTIONS.enabled;
+const settled = () => KINDS.every((k) => MODEL_OPTIONS.status[k.id] !== 'loading');
+chars.forEach((o) => o.c.setMode(o.mode, 1));
+portraits.forEach((f) => f()); // procedural heads first, models when they arrive
+for (const t0 = performance.now(); !settled() && performance.now() - t0 < 8000;) await new Promise((r) => setTimeout(r, 40));
+await MODEL_OPTIONS.ready();
+portraits.forEach((f) => f());
+
+const info = document.getElementById('info'), v = new THREE.Vector3(), vel = new THREE.Vector3();
+let t = 0;
 function step(dt) {
   t += dt;
-  if (!portraitsFresh && KINDS.every((k) => MODEL_OPTIONS.status[k.id] && MODEL_OPTIONS.status[k.id] !== 'loading')) {
-    portraitsFresh = true;
-    for (const [img, id, team] of portraitImgs) img.src = renderPortrait(renderer, id, team, 160);
+  for (const o of chars) {
+    const one = ONCE.includes(o.mode), dur = { dig: 0.6, set: 0.65 }[o.mode] || 1;
+    if (one && t >= o.next) { o.next = t + 1.6; o.c.setMode(o.mode, dur); o.t0 = t; o.hit = false; }
+    const age = t - (o.t0 || 0);
+    // u= holds a one-shot at that phase
+    const frozen = one && isFinite(U) && age >= U * dur;
+    if (frozen) o.next = Infinity;
+    o.c.update(frozen ? 0 : dt, t);
+    if (o.ball) { // ball meets the hands at the contact, then leaves along a plausible path
+      const [y, z, x] = BALL[o.mode], yaw = o.c.group.rotation.y, k = one ? (isFinite(U) ? Math.min(age, U * dur) : age) - 0.4 * dur : 0;
+      const out = { dig: [4.6, 1], set: [4.2, 0.4], spike: [-3, 9], serve: [1.5, 9], block: [-2, 4], dive: [5, 1] }[o.mode] || [0, 0];
+      const inn = { dig: [-5, -4], set: [-3.5, -0.6], spike: [1, 0.4], serve: [0.6, 0], block: [1, -8], dive: [-5, -3] }[o.mode] || [0, 0];
+      const w = k > 0 ? out : inn, by = Math.max(0.28, y + w[0] * k - 4.9 * k * k * (k > 0 ? 1 : 0.2)), bz = z + w[1] * k;
+      o.ball.group.position.set(o.c.group.position.x + Math.sin(yaw) * bz + Math.cos(yaw) * x, by, o.c.group.position.z + Math.cos(yaw) * bz - Math.sin(yaw) * x);
+      o.ball.group.visible = Math.abs(k) < 0.55;
+      if (k > 0 && !o.hit) { o.hit = true; o.ball.squash(1); }
+      o.ball.update(dt, t, vel.set(Math.sin(yaw) * w[1], w[0], Math.cos(yaw) * w[1]));
+    }
   }
-  if (MODE === 'hit' && t >= nextHit) { nextHit += 1; chars.forEach((c) => c.setMode('hit')); }
-  for (const c of chars) c.update(dt, t);
-  balls.forEach((o, i) => {
-    const a = t * 2.2 + i;
-    const y = o.home.y + Math.sin(t * 3 + i) * 0.2;
-    o.b.group.position.set(o.home.x + Math.cos(a) * 0.35, y, o.home.z + Math.sin(a) * 0.35);
-    if (o.s === 'ghost') o.b.setOpacity(0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * 1.7)));
-    o.b.update(dt, t);
-    if (dt > 0 && !CLOSE) fx.trail(o.b.group.position, o.s);
-    o.marker.set((t * 0.5 + i * 0.17) % 1, [0xffffff, 0xff7a1a, 0x7fd8ff, 0xb57bff, 0x9aa3ad, 0x5ff0c8][i]);
-    o.shadow.set(o.b.group.position.x, o.b.group.position.z, y);
-  });
-  if (t >= nextWave && dt > 0 && !CLOSE) {
-    nextWave += 1.5;
-    fx.shockwave(new THREE.Vector3(balls[4].home.x, 0, balls[4].home.z), 0xd8dde3, 1.6);
-    fx.burst(balls[1].b.group.position.clone(), 0xff7a1a, 14);
+  for (const f of flyers) { // bounce back and forth
+    const T = 0.85, L = 6.4, H = 2.0, n = Math.floor((t + f.t) / T), k = (t + f.t) / T - n, d = n % 2 ? -1 : 1;
+    const z = d * (k - 0.5) * L, y = 0.28 + 4 * H * k * (1 - k);
+    f.b.group.position.set(f.x, y, z); f.b.update(dt, t, vel.set(0, (H * 4 * (1 - 2 * k)) / T, (d * L) / T));
+    if (n !== f.n) { if (f.n !== undefined) { f.b.squash(1); v.set(f.x, 0, z); fx.dust(v); if (f.s === 'heavy' || f.s === 'meteor') fx.shockwave(v, FX_COLOR[f.s], 1.1); else if (f.s !== 'plain') fx.burst(f.b.group.position, FX_COLOR[f.s], 8); } f.n = n; }
+    if (dt > 0) fx.trail(f.b.group.position, f.s);
+    f.land.group.position.set(f.x, 0, d * L * 0.5); f.land.set(k, FX_COLOR[f.s]); f.shadow.set(f.x, z, y);
+    v.set(f.x, 0, 4.1).project(camera);
+    f.label.style.transform = `translate(${((v.x + 1) / 2) * innerWidth}px, ${((1 - v.y) / 2) * innerHeight}px) translate(-50%, 0)`;
   }
   fx.update(dt, t);
 }
-// pause=<seconds>: simulate deterministically up to that time, then freeze (for screenshots)
-if (isFinite(PAUSE) && MODEL_OPTIONS.enabled) { // let GLB loads settle first (max 10 s)
-  const t0 = performance.now();
-  await new Promise((done) => { const chk = () => (KINDS.every((k) => MODEL_OPTIONS.status[k.id] !== 'loading') || performance.now() - t0 > (+q.get('glbwait') || 10000) ? setTimeout(done, 30) : setTimeout(chk, 50)); chk(); });
-}
-if (isFinite(PAUSE)) { while (t < PAUSE - 1e-6) step(Math.min(1 / 60, PAUSE - t)); }
+if (isFinite(PAUSE)) while (t < PAUSE - 1e-6) step(Math.min(1 / 60, PAUSE - t));
+let last = performance.now() / 1000, cpu = 0, frames = 0;
 function frame() {
-  const now = performance.now() / 1000;
-  const dt = isFinite(PAUSE) ? 0 : Math.min(0.05, now - last); last = now;
-  step(dt);
-  renderer.render(scene, camera);
-  info.textContent = `${MODEL_OPTIONS.enabled ? 'glb: ' + KINDS.map((k) => k.id + '=' + (MODEL_OPTIONS.status[k.id] || '-')).join(' ') + ' · ' : ''}t=${t.toFixed(2)} mode=${MODE} ring=${RING} dim=${DIM} cam=${CAM} · draw calls ${renderer.info.render.calls} · tris ${renderer.info.render.triangles}`;
-  window.__calls = renderer.info.render.calls;
+  const now = performance.now() / 1000, dt = isFinite(PAUSE) ? 0 : Math.min(0.05, now - last); last = now;
+  const a = performance.now(); step(dt); cpu += (performance.now() - a - cpu) * 0.05;
+  renderer.render(scene, camera); frames++;
+  info.textContent = `${VIEW}${VIEW === 'team' ? ' · ' + MODE : ''} · ${renderer.info.render.calls} draw calls · ${Math.round(renderer.info.render.triangles / 1000)}k triangles · update ${cpu.toFixed(2)} ms`;
+  window.__stats = { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, cpu, frames, status: { ...MODEL_OPTIONS.status }, programs: renderer.info.programs.length, tex: renderer.info.memory.textures, geo: renderer.info.memory.geometries };
+  window.__ready = true;
   requestAnimationFrame(frame);
 }
+Object.assign(window, { THREE, chars, scene, renderer, camera, step });
 requestAnimationFrame(frame);
 </script>
 </body>

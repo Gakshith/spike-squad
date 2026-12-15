@@ -1,105 +1,128 @@
-# Module contract
+# Module contract v2
 
-Three modules, three owners. Nobody edits another owner's files. This file is frozen:
-if something here is wrong or missing, tell the lead instead of changing it.
+Real volleyball, one finger. Frozen: if something is wrong or missing, tell the lead, don't change it.
+Nobody edits another owner's files. Nobody commits or switches branch except the lead.
 
-| File | Owner |
+| Files | Owner |
 | --- | --- |
-| `src/arena.js` (+ `preview_arena.html`) | arena lane |
-| `src/characters.js` (+ `preview_characters.html`) | characters lane |
-| `index.html`, `src/main.js`, `src/ui.css`, `src/stubs/*` | game lane |
+| `src/arena.js`, `preview_arena.html`, `docs/arena-notes.md` | arena |
+| `src/characters.js`, `preview_characters.html`, `docs/characters-notes.md` | characters |
+| `models/*`, `tools/rig/*`, `docs/models-notes.md` | models |
+| `src/match.js`, `src/bot.js`, `tools/sim.mjs`, `docs/match-notes.md` | rules |
+| `index.html`, `src/main.js`, `src/input.js`, `src/hud.js`, `src/sound.js`, `src/ui.css`, `src/stubs/*`, `docs/game-notes.md` | play |
 
-Every module imports three.js r187 the same way, so all share one instance:
+Plain ES modules, no build step, no other libraries, no network assets. Three.js r187 is always imported as
+`import * as THREE from '../vendor/three.module.js'`. `match.js` and `bot.js` import neither three.js nor
+the DOM: they must run in Node, so that a server can run them later for live matches.
 
-```js
-import * as THREE from '../vendor/three.module.js';
-```
+## Rules of the game
 
-No other libraries, no build step, no network assets. Plain ES modules served over http.
+- **Teams:** six characters each: ember, glace, mirage, boulder, wisp, milo. First to 7 (tunable), no win-by-two.
+- **Touches:** at most three per side, then the ball must go over. One or two is allowed and is the player's
+  live choice. The same character cannot touch twice in a row. A block is not a touch.
+- **Receive:** ball coming from the rival: tap a character who can reach it. They run to it. Nobody picked = it lands.
+  A pick that is too far is refused and locks picking for 0.25 s, so tapping everyone does not work.
+- **Pass:** once a receiver or hitter is chosen, tapping any other teammate = pass to them at contact.
+- **Attack:** swiping instead = send it over at contact, on touch one, two or three.
+  Last input before contact wins. A swipe works from anywhere on the screen.
+- **No input before contact:** touches 1 and 2 pass softly to the suggested teammate; touch 3 goes over softly.
+- **Aim:** swipe direction only. The ball goes from the hitter along that direction and lands inside the
+  far part of the court on that line. Poor timing adds scatter, which can send it into the net or out.
+- **Power bar (serve and attack):** a marker moves over a bar with red, white and green parts.
+  The moment of the swipe stops it. Green = very fast, white = medium, red = slow and short.
+  Serve: marker goes back and forth until the swipe. Attack: one single pass ending at contact.
+  The green part is small on touch 1, bigger on touch 2, biggest on touch 3, and a bit bigger when the rival is
+  out of position. Passing ignores the bar. After a swipe the HUD says perfect, early or late.
+- **Serve:** the server (position 1) walks out behind the back line, serves from there, then runs back in.
+- **Rotation:** when a team wins the serve back it rotates one place clockwise, automatically.
+- **Block:** between the rival's last pass and the rival's hit, tapping a front-row character makes them jump;
+  a close front-row neighbour joins. Good timing sends the ball back or slows it. A wrong jump leaves a gap until landing.
+- **Powers** fire only on an attack that crosses the net, never on passes or serves. Ember Fireball (fast, flat);
+  Glace Ice Ball (slow, high, whoever receives it is frozen for 3 touches); Mirage Split (two balls, one fake that pops);
+  Boulder Quake Slam (shoves rivals from the landing spot); Wisp Vanish (invisible for part of the flight);
+  Milo Clean Spike (strong, straight, least scatter).
+- **Combos:** the passer's and the attacker's powers merge, in either order: glace+ember = Steam Blast `steam`,
+  boulder+ember = Meteor `meteor`, mirage+wisp = Phantom Twins `phantom`.
+- **Epic save:** when a ball is about to land on the player's side and nobody will reach it, time slows for half a
+  second and one swipe makes the nearest character dive and pop it up (that is touch 1). Rare: limited by a cooldown.
+- **Movement:** nobody stands still. Everyone shifts with the ball (6-6 system, jobs come from the position):
+  rival attacking → front row slides along the net toward the attacker, back row spreads; ball on our side →
+  one front-row character goes to the setting spot, the other two step back for a run-up, spare back row covers;
+  passing → attackers run in, back row moves up to cover; ball over → back to base.
+- **Simple first:** every choice is made so that a new player can enjoy a match with taps alone.
 
 ## World
 
-- Units are metres-ish. `y` is up, the ground is `y = 0`.
-- Court: `x` from -4.5 to 4.5, `z` from -8 to 8. The net runs along `z = 0`, top at `y = 2.0`.
-- The player's half is `z > 0`, the rival's half is `z < 0`.
-- The camera sits on the `+z` side, looks toward `-z`, about 62° above the horizon.
-  On a phone in portrait the player's half is the bottom of the screen.
-- Team colours: player blue `0x3b82f6`, rival coral `0xff5a5f`.
+- Metres. `y` up, ground `y = 0`. Net along `z = 0`. Player half `z > 0` (bottom of a portrait phone), rival `z < 0`.
+- Court `x` -4.5..4.5, `z` -9..9. Net top `y = 2.4`. Attack lines at `z = ±3`. The server stands near `z = ±10`.
+- Ball radius 0.28. Characters stand about 2.0 tall; `main.js` applies no scale of its own (`createCharacter` does).
+- Positions for the player side (x, z); the rival side is (-x, -z):
+  4 (-3, 2) · 3 (0, 2) · 2 (3, 2) in front, 5 (-3, 6.8) · 6 (0, 7.2) · 1 (3, 6.8) behind.
+  Clockwise rotation: 2→1, 1→6, 6→5, 5→4, 4→3, 3→2.
+- Team colours: player `0x3b82f6`, rival `0xff5a5f`.
 
 ## `src/arena.js`
 
 ```js
-export const COURT = { halfW: 4.5, halfL: 8, netTop: 2.0 };
-
-// Builds scene, camera, lights, sky, court, net and all scenery.
-// Also sets renderer shadow / colour settings.
-export function createArena(renderer) -> {
-  scene,            // THREE.Scene. main.js adds characters, ball and fx to it.
-  camera,           // THREE.PerspectiveCamera
-  resize(w, h, pads),   // pads = { top, bottom } in CSS px covered by HUD.
-                        // Sets renderer size and fits the camera so the whole court plus kerb
-                        // is visible between the pads, as large as possible. The scenery must
-                        // cover the entire screen, including under the pads: no empty sky.
-  update(dt, t),    // crowd bob, flags, water, anything alive. dt and t in seconds.
-  shake(amount),    // camera shake, amount 0..1, decays by itself in about 0.4 s
-}
+export const COURT = { halfW: 4.5, halfL: 9, netTop: 2.4, attackZ: 3 };
+export function createArena(renderer) -> { scene, camera, resize(w, h, { top, bottom }), update(dt, t), shake(amount) }
 ```
-
-Shadows: one directional light with a shadow map that covers the court. Characters and the
-ball set `castShadow = true`; the court and ground set `receiveShadow = true`.
+White lines: side and end lines, centre line, attack line each side at 3, five short dashes extending each attack line
+past each side line (15 cm long, 20 cm apart), two short service marks behind each end line (15 cm long, 20 cm back,
+in line with the side lines). Keep them thicker than real ones so they read on a phone. At least 3 of free ground behind
+each end line. `resize` fits the court and both servers (`z = ±10.4`) between the pads, as large as possible.
 
 ## `src/characters.js`
 
 ```js
-export const KINDS = [
-  { id: 'ember',   name: 'Ember',   power: 'Fireball',   accent: 0xff7a1a, speed: 3.4, reach: 0.65, cd: 1, scale: 1.0,
-    desc: 'A fast, flat shot. Only someone close can stop it.' },
-  { id: 'glace',   name: 'Glace',   power: 'Ice Ball',   accent: 0x7fd8ff, speed: 2.9, reach: 0.65, cd: 1, scale: 1.0,
-    desc: 'A slow lob. Whoever returns it is frozen for 3 turns.' },
-  { id: 'mirage',  name: 'Mirage',  power: 'Split',      accent: 0xb57bff, speed: 3.1, reach: 0.65, cd: 1, scale: 1.0,
-    desc: 'Two balls fly over. Only one is real.' },
-  { id: 'boulder', name: 'Boulder', power: 'Quake Slam', accent: 0x9aa3ad, speed: 2.3, reach: 1.15, cd: 2, scale: 1.28,
-    desc: 'The shockwave shoves rivals away from the landing spot.' },
-  { id: 'wisp',    name: 'Wisp',    power: 'Vanish',     accent: 0x5ff0c8, speed: 3.8, reach: 0.65, cd: 1, scale: 1.0,
-    desc: 'The ball disappears in flight and shows up late.' },
-];
-
-// team is 'player' or 'rival'. Origin at the feet on the ground. Faces +z when rotation.y = 0.
-// About 1.5 units tall at scale 1 (the function applies KINDS[].scale itself).
+export const KINDS;   // six entries, adds { id:'milo', name:'Milo', power:'Clean Spike', accent:0xffc93c, speed:3.2, reach:0.7, scale:1.0, desc }
+                      // speed and reach stay the numbers match.js uses (match.js keeps its own copy; keep both equal)
+export const MODEL_OPTIONS;                       // { urls: { id: url } }, as today, plus milo
 export function createCharacter(kindId, team) -> {
-  kind,                 // the KINDS entry
-  group,                // THREE.Group. main.js sets group.position.x/z and group.rotation.y only.
-  hitMesh,              // invisible mesh, child of group, generous size, for tap raycasting
-  setRing(state),       // 'none' | 'ready' (can reach) | 'blocked' (too far) | 'rest' (cooldown) | 'chosen'
-  setMode(mode),        // 'idle' | 'run' | 'hit' | 'frozen' | 'cheer' | 'sad'
-                        // 'hit' plays a jump-and-swing of about 0.4 s, then falls back to 'idle' by itself
-  setDim(v),            // 0..1, 1 = greyed out (resting)
+  kind, group, hitMesh,
+  setMode(mode, dur),  // looping: 'idle' 'ready' 'run' 'frozen' 'cheer' 'sad' 'serveHold'
+                       // one-shot, the contact or jump peak is at 40 % of dur: 'dig' 'set' 'spike' 'serve' 'block' 'dive'
+  setDim(v), setBadge(v),  // setBadge(true): small sign floating above the head, "best pass"
   update(dt, t),
 }
+export function renderPortrait(renderer, kindId, team, size = 160) -> dataURL
+export function createBall() -> { group, setStyle(style), setOpacity(a), squash(amount), update(dt, t, vel) }  // spins with vel
+export function createFx(scene) -> { burst, trail, shockwave, dust(pos), createShadow(), createLanding(), update }
+```
+Ball styles: `plain fire ice twin heavy ghost clean steam meteor phantom`.
+**No circles or rings on the ground under characters, ever.** `createLanding()` -> `{ group, set(progress, color), setVisible(v) }`
+is a soft spot for the ball's landing place, not a ring. Contact heights at 2.0 tall, in front of the body:
+dig 0.8, set 2.15, spike 2.9 (jump included), serve 2.5, block hands 2.9, dive 0.25. GLB clips use the same names as the modes;
+if a clip is missing, fall back to `hit`, then to a procedural pose.
 
-// Head-and-shoulders portrait for a HUD card. Returns a PNG data URL with transparent background.
-// Must leave the renderer's size, target and clear colour as it found them.
-export function renderPortrait(renderer, kindId, team, size = 160) -> string
+## `src/match.js`
 
-// The ball. Radius 0.28, origin at its centre. main.js sets group.position.
-export function createBall() -> {
-  group,
-  setStyle(style),      // 'plain' | 'fire' | 'ice' | 'twin' | 'heavy' | 'ghost'
-  setOpacity(a),        // 0..1
-  update(dt, t),        // spin
-}
-
-// Effects. All objects are added to the scene passed in.
-export function createFx(scene) -> {
-  burst(pos, color, count = 12),   // puff of particles at a THREE.Vector3
-  trail(pos, style),               // call every frame at the ball position; style as in setStyle
-  shockwave(pos, color, radius),   // ground ring that expands to radius in about 0.4 s
-  createMarker() -> {              // landing marker on the ground
-    group,                         // main.js sets position.x/z
-    set(progress, color),          // progress 0..1 = how much of the ball's flight has passed
-    setVisible(v),
-  },
-  createShadow() -> { group, set(x, z, height) },   // soft blob shadow under a ball
-  update(dt, t),
+```js
+export const T;                                   // every tuning number
+export const ROSTER;                              // six { id, speed, reach }
+export function createMatch({ seed, firstTo, playerBot = null, rivalBot = 'normal' }) -> match
+match.start(); match.step(dt) -> events[]         // dt real seconds; slow motion is applied inside
+match.tap(charId) -> 'receive' | 'pass' | 'block' | 'far' | 'locked' | 'frozen' | 'idle'
+match.swipe({ x, z }) -> 'serve' | 'attack' | 'save' | 'idle'    // unit direction in court space, -z = toward the rival
+match.state = {                                   // read only for everyone else
+  phase,                                          // 'menu' 'serve' 'rally' 'point' 'end'
+  score: { player, rival }, serving, timeScale, time,
+  chars: [{ id, kind, team, pos /* 1..6 */, x, y, z, yaw, mode, modeSeq, modeDur, frozen, status }],
+                                                  // id 'p-ember', 'r-ember'...; modeSeq goes up each time a mode (re)starts
+                                                  // y > 0 only for jumps; status 'idle' 'serve' 'go' 'far' 'onit' 'next' 'frozen' 'block'
+  balls: [{ id, x, y, z, vx, vy, vz, style, visible, real, landing: { x, z, u } | null }],
+  play: null | { team, charId, touch /* 1..3 */, contactIn, suggestId, queued: null | 'pass' | 'attack', targetId },
+  bar: null | { kind: 'serve' | 'attack', charId, marker /* 0..1 */, white: [a, b], green: [a, b], stopped },
+  save: null | { left },                          // seconds of real time left to swipe
+  ask: null | 'serve' | 'receive' | 'play' | 'block' | 'save',   // what the player can do right now
 }
 ```
+Events, each `{ type, ... }`: `matchStart`, `serveReady {team, charId}`, `contact {team, charId, kind: 'serve'|'dig'|'set'|'attack'|'block'|'dive', x, y, z, power: 'green'|'white'|'red'|null, timing: 'perfect'|'early'|'late'|null, style, touch}`,
+`power {kindId, team, style}`, `combo {id, name, team, charIds}`, `quake {x, z, radius, team}`, `freeze {charId}`, `pop {x, y, z}`, `net {x, y, z}`, `bounce {x, y, z}`, `land {x, z, team}`, `saveStart`, `rotate {team}`, `refused {charId, reason}`,
+`point {team, reason: 'land'|'out'|'net'|'touches'}`, `matchEnd {winner}`.
+
+## Play lane
+
+Reads `match.state` every frame, plays events, sends `tap` and `swipe`. Never changes match state. A movement under
+about 24 px or the size of a fingertip wobble counts as a tap. Character cards at the bottom show the status; tapping a card = tapping
+the character. URL flags stay: `?auto=1`, `&speed=N`, `&matches=N`, `&mute=1`, `&stub=1`, `window.SPIKE_MODEL_URLS`.

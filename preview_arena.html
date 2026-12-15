@@ -17,7 +17,7 @@
 import * as THREE from './vendor/three.module.js';
 import { createArena } from './src/arena.js';
 
-// ?clean=1 hides capsules,, ?pads=1 shades the HUD pads, ?info=1 shows renderer.info, ?shake=1 shakes every 2 s.
+// ?clean=1 hides the capsules, ?serve=1 shows both servers at z = 10.4, ?pads=1 shades the HUD pads, ?info=1 shows renderer.info, ?shake=1 shakes every 2 s.
 const q = new URLSearchParams(location.search);
 // ?pt=&pb= override the pads (debug: large pads zoom the camera out).
 const PADS = { top: +(q.get('pt') ?? 70), bottom: +(q.get('pb') ?? 150) };
@@ -28,13 +28,15 @@ document.body.appendChild(renderer.domElement);
 const arena = createArena(renderer);
 
 if (!q.has('clean')) {
-  const spots = [[-2.5, 2.4], [2.5, 2.4], [0, 4.4], [-3, 6.3], [3, 6.3]];
-  const geo = new THREE.CapsuleGeometry(0.32, 0.86, 6, 16);
+  // Contract base positions (player side; the rival side is mirrored). ?serve=1 puts both position-1
+  // players behind their end line instead. Capsules are 2 m tall, like the characters.
+  const spots = [[-3, 2], [0, 2], [3, 2], [-3, 6.8], [0, 7.2], q.has('serve') ? [3, 10.4] : [3, 6.8]];
+  const geo = new THREE.CapsuleGeometry(0.36, 1.28, 6, 16);
   for (const [team, sign, color] of [['player', 1, 0x3b82f6], ['rival', -1, 0xff5a5f]]) {
     const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.55 });
     for (const [x, z] of spots) {
       const m = new THREE.Mesh(geo, mat);
-      m.position.set(x, 0.32 + 0.43, z * sign);
+      m.position.set(x * sign, 1, z * sign);
       m.castShadow = true;
       arena.scene.add(m);
     }

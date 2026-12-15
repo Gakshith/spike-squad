@@ -16,8 +16,19 @@ every file with the vendored three.js r187 `GLTFLoader` in Node. A missing raw f
 Override the paths with `BLENDER=`, `RAW=` or `CHK=`. For a new id, run the same command. Add a
 `PARAMS` entry in `tools/rig/rig_character.py` only if the check sheets show a problem.
 
+### New character, start to finish
+
+1. Front image in `../../artifacts/char-images/<id>_front.jpeg`: full body, T-pose, white background, nothing floating.
+2. Raw mesh, on a free public Hugging Face space:
+   `uv run --python 3.12 --with gradio_client tools/rig/gen_mesh.py <id> [hunyuan|trellis]`
+3. `tools/rig/build.sh <id>`, then look at `<id>_rest.png`, `<id>_contact.png` and the `<id>_beats_*.png` sheets.
+
+The free allowance is per day and small: Hunyuan asks for 270 s of GPU, Trellis for 120 s. In practice that is one
+Hunyuan mesh plus one Trellis mesh a day. Use Hunyuan when possible: it paints the back and gives finer faces.
+
 | script | what it does |
 | --- | --- |
+| `tools/rig/gen_mesh.py` | Front image to raw textured mesh. One attempt, never retries. |
 | `tools/rig/rig_character.py` | Clean, decimate, texture, fit the skeleton, skin, key the clips, export. Per-character knobs are in `PARAMS`. |
 | `tools/rig/check_render.py` | Re-imports the GLB into a fresh Blender, checks bones, clips and frame ranges, and renders contact sheets. |
 | `tools/rig/verify_three.mjs` | Loads each GLB with three.js r187 in Node and checks skin, bones, clip names and durations, feet at y=0, facing +z, and finite samples. |
@@ -26,6 +37,8 @@ Override the paths with `BLENDER=`, `RAW=` or `CHK=`. For a new id, run the same
 
 - **Mesh:** one skinned mesh with smooth normals and at most 4 influences per vertex. The raw mesh is
   decimated to about 12k triangles; a mesh that is already smaller is left alone.
+- **Packing:** `pack_glb` stores skin weights as normalized bytes and rotation keys as normalized shorts, and drops
+  scale tracks and all translation tracks but the Hips. Core glTF only, no extension; it saves about 27 %.
 - **Texture:** one material (metallic 0, roughness 0.62) with the baked base colour resized to
   1024 px and embedded as JPEG (quality 82). The raw metal/rough map is dropped.
 - **Axes:** +Y up, front faces +Z, feet at y = 0, origin between the feet. The native height is kept
@@ -42,6 +55,28 @@ Override the paths with `BLENDER=`, `RAW=` or `CHK=`. For a new id, run the same
 | `hit` | 0.4 s | no | Crouch with arms back (f3), takeoff, right arm cocked behind the head (f7), whip through (f8), land and absorb (f11). Root moves up only. |
 | `cheer` | 1.0 s | yes | Arms up in a V, one hop with two arm pumps. |
 | `sad` | 2.0 s | yes | Slumped shoulders, head down, arms hanging, slow sway and a sigh. |
+| `ready` | 1.2 s | yes | Receiving stance: low, wide, hands in front, small bounce. |
+| `dig` | 0.67 s | no | Drop, arms lock into a platform, legs lift through the ball. |
+| `set` | 0.67 s | no | Hands above the forehead, knees and arms extend. Short bodies hop. |
+| `spike` | 1.0 s | no | Crouch with arms back, jump, bow and cock, hit at the top, land and absorb. |
+| `serve` | 1.0 s | no | Starts in the `serveHold` pose: toss with the left, small jump, hit with the right. |
+| `serveHold` | 1.6 s | yes | Upright, ball in front on the left hand, right hand on it. |
+| `block` | 1.0 s | no | Hands up, crouch, straight jump, arms over the net, hang, land. |
+| `dive` | 1.0 s | no | Lunge, flat flight, right hand slides under the ball, chest slide, back up to a crouch. |
+
+**Contact** is at 40 % of every one-shot: frame 8 of `dig` and `set`, frame 12 of the other four.
+
+| clip | dig | set | spike | serve | block | dive |
+| --- | --- | --- | --- | --- | --- | --- |
+| hand centre at contact, metres | 0.60 | 2.00 | 2.90 | 2.50 | 2.90 | 0.10 |
+| ball centre in the contract | 0.80 | 2.15 | 2.90 | 2.50 | 2.90 | 0.25 |
+
+Spike, serve and block put the hand level with the ball. Set, dig and dive put it under the ball, which has a radius of
+0.28. The heights hold at the in-game size, so `PARAMS['scale']` must equal the character's `scale` in `KINDS`.
+
+**The jump is inside the clip** (Hips translation up, feet follow). `match.js` also lifts `state.y` in a spike and a
+block, and `characters.js` takes that lift off again; whoever changes one of the two must keep it that way. The dive
+stays in place around the hips, with the hand about one arm length in front: the game moves the character.
 
 ## How it works (so the other three can be fitted without hand work)
 
@@ -66,15 +101,27 @@ Override the paths with `BLENDER=`, `RAW=` or `CHK=`. For a new id, run the same
    and ball. Two masked smoothing passes run over the mesh graph. Weights for one side never cross
    to the other, and the torso never carries arm weights. This needs no closed surface, so it works
    on non-manifold AI meshes.
-4. **Animation** is keyed procedurally on every frame. Poses are written as rotations in T-pose
+4. **Volleyball clips** (`volley_clips`) are tables of keys per channel: hips, spine, head, clavicles, feet, and for each
+   arm an offset, a swing angle, a reach and an elbow angle. Arms are placed by IK from the shoulder, so one table fits
+   all bodies. One number per clip is then solved per character so the hand meets the height above: the jump for spike,
+   serve and block; the arm swing for dig and dive; jump or elbow bend for set. A body tall enough to serve or set
+   without jumping bends its elbow instead. A pitched foot rolls over its ball so soles stay out of the floor.
+5. **The other clips** are keyed procedurally on every frame. Poses are written as rotations in T-pose
    axes and composed parent to child. Legs use two-bone IK with the knee aimed forward and a little
    out, so feet stay planted and the hips can drop, bob and jump. The curves are Hermite through the
    keys, which overshoots a little; hold keys give eased stops.
 
 ### Per-character knobs (`PARAMS` in `rig_character.py`)
 
+- `scale`: the character's size in the game (Boulder 1.14).
+- `hair`: long hair that hangs behind the arms, found by position and colour. It rides the head rigidly and is ignored
+  when the shoulders and neck are measured. Mirage's ponytails.
+- `back_fix`: for Trellis meshes with a nearly black back. Copies the front colours straight through the body and lifts
+  the back hair to the brightness of the front hair. The player's own team is seen from behind, so this matters.
+- `edge`, `wrist`: shoulder position and wrist position by hand, when sleeves or bracelets fool the fit.
 - `pads`: a box of rigid add-on geometry pinned to bones. Glace's ice shoulder piece is pinned to
   LeftShoulder 0.75 and Spine2 0.25.
+  `cool=True` takes only bluish vertices, so bare skin inside the box stays on the arm.
 - `tex_lift`: a gamma/gain lift for a dull bake. Glace uses (0.88, 1.06).
 - `back_hair_to`: whether hair or cloth below the neck at the back follows the head or the spine.
 - `drape`: boxes of geometry forced onto the spine chain, for scarves or tails that hang below the
@@ -83,19 +130,21 @@ Override the paths with `BLENDER=`, `RAW=` or `CHK=`. For a new id, run the same
 - `arm_down` / `arm_fwd`: how far the arms hang in relaxed poses. Use a smaller `arm_down` for very
   wide bodies.
 
-Entries for mirage, boulder and wisp are **first guesses, untested**. Their raw meshes did not exist
-when this was written. Check their sheets and tune these knobs if needed:
-- `back_hair_to='spine'` for the ponytails and the hood or scarf;
-- `drape` boxes if Wisp's scarf ends hang between the legs;
-- a `pads` box for Boulder's shoulder armour, and a smaller `arm_down` for its width.
+The `wisp` entry is still a **first guess**: there is no raw mesh yet. Check `drape` boxes for the scarf ends that hang
+between the legs, and add `back_fix=True` if the mesh comes from Trellis. `milo` has no entry and probably needs none.
 
 ## Per character
 
-| id | source | tris | file size | bones | idle / run / hit / cheer / sad |
-| --- | --- | --- | --- | --- | --- |
-| ember | Hunyuan3D 2.1, 40k tris, H≈2 | 12,000 | 874,872 B (854 KB) | 22 | 1.6 / 0.5 / 0.4 / 1.0 / 2.0 s |
-| glace | TRELLIS, 8.65k tris, H≈1 | 8,652 (not decimated) | 692,712 B (676 KB) | 22 | 1.6 / 0.5 / 0.4 / 1.0 / 2.0 s |
-| mirage, boulder, wisp | raw meshes not generated yet | – | – | – | – |
+| id | source | tris | file size | state |
+| --- | --- | --- | --- | --- |
+| ember | Hunyuan3D 2.1, 40k tris | 12,000 | 764 KB | done, 13 clips |
+| glace | Trellis, 8.65k tris | 8,652 | 615 KB | done, 13 clips |
+| boulder | Hunyuan3D 2.1, 40k tris | 12,000 | 748 KB | done, 13 clips |
+| mirage | Trellis, 7.8k tris | 7,812 | 624 KB | done, 13 clips |
+| wisp | front image only | – | – | no mesh: free GPU quota used up on 2026-12-15 |
+| milo | front image only | – | – | no mesh: free GPU quota used up on 2026-12-15 |
+
+All files have 22 bones and a 1024 px texture. Limits checked by `verify_three.mjs`: 900 KB and 12.4k triangles.
 
 ### Known flaws
 
@@ -120,10 +169,19 @@ when this was written. Check their sheets and tune these knobs if needed:
 - TRELLIS gives lower texture and mesh detail than Ember. The shoes and hands are soft, and the
   face is small.
 - The ice shoulder piece is pinned rigidly to the clavicle and chest. When the left arm goes
-  forward or overhead, the arm passes into it a little, and the skin between piece and sleeve
-  stretches in the arms-forward stress pose.
+  forward or overhead, the arm passes into it a little.
 - The texture is lifted slightly (`tex_lift`) to sit closer to Ember's brightness under the same
   light.
+
+**Boulder**
+- A few jagged edges show on the left shoulder plate in `serveHold`, where plate and arm skin meet.
+- He sets and serves with bent arms and without a jump: at scale 1.14 he is taller than the contact needs.
+
+**Mirage**
+- The back is repainted from the front (`back_fix`), so the gold collar appears on the back too, and the back of the hair
+  is a little more saturated than the front.
+- The ponytails are rigid. Their tips go up to 0.1 into the floor during the dive slide.
+- Trellis lost the face paint and the diamond pattern of the front image.
 
 Check renders in `../../artifacts/rig-check/` (project folder, outside the repo):
 
@@ -131,6 +189,7 @@ Check renders in `../../artifacts/rig-check/` (project folder, outside the repo)
 | --- | --- |
 | `<id>_rest.png` | Front, back, side and 3/4 in the rest pose. |
 | `<id>_stress.png` | Arms overhead with elbows at 90° and knees at 90°; then arms forward, elbows bent, spine twisted. |
+| `<id>_contact.png` | The 40 % frame of each volleyball clip, front and back. |
 | `<id>_clips.png` | The middle frame of each clip. |
 | `<id>_beats_*.png` | Key frames of each clip. |
 | `<id>_gamecam.png` | Phone scale from 62° above. |

@@ -1,31 +1,42 @@
-// Spike Squad — volleyball arena (v2: materials, soft light, atmosphere).
+// Spike Squad — volleyball arena (v3: regulation 18 x 9 court, lower camera, phone budget).
 //
 // Performance shape:
-// - Static scenery is merged into two vertex-coloured meshes (near: casts/receives the one shadow
-//   map; far: neither). Per-vertex attributes carry a material id and a sway weight. A shared
+// - Static scenery is merged into vertex-coloured meshes: `near` (kerb, net, posts: the only static
+//   shadow casters), `far` (everything else) and four side-stand quarters that `resize` hides when
+//   they are off screen. Per-vertex attributes carry a material id and a sway weight. A shared
 //   shader patch turns the id into world-projected surface detail (stone grain, wood grain,
 //   fabric weave, chipped paint) plus per-surface roughness/metalness, so many "materials" cost
 //   one draw call.
-// - Animated: instanced crowd (bodies, heads, arms), one merged cloth mesh (flags + banners, waved
-//   on the GPU), instanced grass tufts and fliers, slow cloud shadows in the shared patch.
+// - The crowd is one instanced mesh per stand, animated entirely in the vertex shader.
+// - The shadow map covers the playing area only (court + free zone) and uses PCF: no blur passes,
+//   and receivers are not drawn into it.
 // - No post pass (main.js owns the render call): the vignette and warm light leak are a quad
 //   parented to the camera.
 
 import * as THREE from '../vendor/three.module.js';
 
-export const COURT = { halfW: 4.5, halfL: 8, netTop: 2.0 };
+export const COURT = { halfW: 4.5, halfL: 9, netTop: 2.4, attackZ: 3 };
 
 const BLUE = 0x3b82f6;
 const CORAL = 0xff5a5f;
-const FIELD = { hw: 5.1, hl: 8.6 };          // grass incl. run-off; court lines at 4.5 / 8
+const SUN = { x: -12, y: 17, z: 8 };         // light direction, also used to bake the net's shadow
+const LINE = 0.13;                           // painted line width (real: 0.05), so it reads on a phone
+const FIELD = { hw: 6.45, hl: 12.3 };        // grass incl. free zone: 1.95 beside, 3.3 behind the court
 const PLINTH_H = 0.12;
 const KERB_W = 0.6, KERB_STONE = 0.3, KERB_CAP = 0.15;
-const KERB_TOP = PLINTH_H + KERB_STONE + KERB_CAP;
-const KX = FIELD.hw + KERB_W / 2;           // kerb centre line x = 5.4
-const KZ = FIELD.hl + KERB_W / 2;           // kerb centre line z = 8.9
-const APRON = { hw: 9.6, hl: 12.4 };
-const ELEVATION = THREE.MathUtils.degToRad(62);
-const FOV = 44;
+const KX = FIELD.hw + KERB_W / 2;            // kerb centre lines
+const KZ = FIELD.hl + KERB_W / 2;
+const APRON = { hw: 11, hl: 16.2 };
+const POST_X = 5.5;                          // net posts: 1 m outside the side lines
+const STAND_X = KX + 0.6;                    // front edge of the side stands
+const TIER_Z = -(KZ + 0.7);                  // front edge of the far grandstand
+const FAR_Z = -5.5;                          // how far the rival pavilion sits behind its v2 place
+const NEAR_Z = 3.75;                         // same for the player terrace
+const LAMP = { x: KX + 1.1, z: KZ + 0.85 };
+// Camera: the lowest angle in this range that does not cost player size (see resize).
+const ELEV_MIN = 47, ELEV_MAX = 54;
+const FOV = 40;
+const SERVE_Z = 10.4;                        // both servers must be fully in view here
 
 // Material ids (vertex attribute aMat), interpreted in the shared shader patch.
 const M = { plain: 0, stone: 1, wood: 2, fabric: 3, metal: 4, leaf: 5, paint: 6, woodV: 7, gloss: 8 };
@@ -107,6 +118,7 @@ function roundedBox(w, h, d, r = 0.1, m = 1) {
 
 const SPH = new THREE.SphereGeometry(1, 14, 9);
 const SPH_MID = new THREE.SphereGeometry(1, 11, 8);
+const SPH_FAR = new THREE.SphereGeometry(1, 9, 6);
 const SPH_LO = new THREE.SphereGeometry(1, 6, 4);
 const cyl = (rt, rb, h, seg = 12) => new THREE.CylinderGeometry(rt, rb, h, seg);
 
@@ -123,6 +135,10 @@ class Batch {
       geo, m, color: color.isColor ? color : new THREE.Color(color),
       ao: o.ao ?? 0.25, mat: o.mat ?? M.plain, sway: o.sway ?? 0, wave: o.wave || null,
     });
+  }
+  // Same batch, but everything added through the view is moved by (dx, dz).
+  shifted(dx, dz) {
+    return { add: (geo, color, [x, y, z], o) => this.add(geo, color, [x + dx, y, z + dz], o) };
   }
   build() {
     let nv = 0, ni = 0;
@@ -263,7 +279,7 @@ function courtCanvas() {
   const sx = W / (2 * FIELD.hw), sz = H / (2 * FIELD.hl);
   const X = (x) => (x + FIELD.hw) * sx, Z = (z) => (z + FIELD.hl) * sz;
   const R = rng(7);
-  g.fillStyle = '#43982e';
+  g.fillStyle = '#47913a';
   g.fillRect(0, 0, W, H);
   // Large soft colour patches.
   for (let i = 0; i < 46; i++) {
@@ -274,38 +290,47 @@ function courtCanvas() {
     gr.addColorStop(0, `rgba(${col},${a})`); gr.addColorStop(1, `rgba(${col},0)`);
     g.fillStyle = gr; g.fillRect(x - rad, y - rad, 2 * rad, 2 * rad);
   }
-  // Mowing bands: value shifts with the mowing direction; blade streaks lean opposite ways.
-  const band = 1.6;
-  for (let k = -6; k < 6; k++) {
-    const light = k % 2 !== 0;
-    const y0 = Z(k * band), y1 = Z((k + 1) * band);
-    const gr = g.createLinearGradient(0, y0, 0, y1);
-    const tint = light ? '205,240,140' : '10,50,20';
-    const a = light ? 0.14 : 0.1;
-    gr.addColorStop(0, `rgba(${tint},0)`); gr.addColorStop(0.06, `rgba(${tint},${a})`);
-    gr.addColorStop(0.94, `rgba(${tint},${a})`); gr.addColorStop(1, `rgba(${tint},0)`);
-    g.fillStyle = gr; g.fillRect(0, y0, W, y1 - y0);
-    const pal = light ? ['rgba(150,200,95,0.17)', 'rgba(120,180,80,0.17)', 'rgba(95,155,60,0.15)']
-      : ['rgba(45,105,35,0.17)', 'rgba(70,130,48,0.16)', 'rgba(100,160,70,0.13)'];
-    const lean = light ? -0.32 : 0.32;
-    g.lineWidth = 1.3; g.lineCap = 'round';
+  // Mowing: 1.5 m stripes across the court, so each attack line falls on a stripe edge; the free
+  // zone is cut the other way and a little longer, so the playing area stands out by itself.
+  const mow = (x0, y0, w, h, light, a, across) => {
+    const gr = across ? g.createLinearGradient(0, y0, 0, y0 + h) : g.createLinearGradient(x0, 0, x0 + w, 0);
+    const tint = light ? '196,232,132' : '8,46,20';
+    gr.addColorStop(0, `rgba(${tint},0)`); gr.addColorStop(0.05, `rgba(${tint},${a})`);
+    gr.addColorStop(0.95, `rgba(${tint},${a})`); gr.addColorStop(1, `rgba(${tint},0)`);
+    g.fillStyle = gr; g.fillRect(x0, y0, w, h);
+    const pal = light ? ['rgba(160,205,105,0.16)', 'rgba(95,155,62,0.15)'] : ['rgba(35,92,32,0.17)', 'rgba(92,150,66,0.13)'];
+    const lean = light ? -0.32 : 0.32, n = (w * h) / 260;
+    g.lineWidth = 1.2; g.lineCap = 'round';
     for (const col of pal) {
       g.strokeStyle = col; g.beginPath();
-      for (let i = 0; i < 1100; i++) {
-        const x = R() * W, y = y0 + R() * (y1 - y0), len = 5 + R() * 8, a2 = lean + (R() - 0.5) * 0.5;
+      for (let i = 0; i < n; i++) {
+        const x = x0 + R() * w, y = y0 + R() * h, len = 4 + R() * 7, a2 = lean + (R() - 0.5) * 0.5;
         g.moveTo(x, y); g.lineTo(x + Math.sin(a2) * len, y + Math.cos(a2) * len);
       }
       g.stroke();
     }
+  };
+  const cw = COURT.halfW, cl = COURT.halfL;
+  g.fillStyle = 'rgba(18,66,38,0.36)'; g.fillRect(0, 0, W, H);                 // free zone base
+  for (let k = 0; k * 0.8 < 2 * FIELD.hw; k++) mow(X(-FIELD.hw + k * 0.8), 0, 0.8 * sx, H, k % 2 === 0, 0.05, false);
+  g.save(); g.beginPath(); g.rect(X(-cw), Z(-cl), 2 * cw * sx, 2 * cl * sz); g.clip();
+  g.fillStyle = '#4b963a'; g.globalAlpha = 0.8; g.fillRect(0, 0, W, H); g.globalAlpha = 1;
+  for (let k = -6; k < 6; k++) mow(X(-cw), Z(k * 1.5), 2 * cw * sx, 1.5 * sz, k % 2 !== 0, 0.13, true);
+  for (let i = 0; i < 40; i++) {
+    const x = R() * W, y = R() * H, rad = 60 + R() * 220;
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+    const col = R() < 0.5 ? '120,160,70' : '40,110,44', a = 0.05 + R() * 0.07;
+    gr.addColorStop(0, `rgba(${col},${a})`); gr.addColorStop(1, `rgba(${col},0)`);
+    g.fillStyle = gr; g.fillRect(x - rad, y - rad, 2 * rad, 2 * rad);
   }
-  // Wear: pale patches where players stand and serve.
-  const wear = [[0, -1.1, 3.2, 0.9], [0, 1.1, 3.2, 0.9], [-2.2, -6.2, 1.4, 1.1], [2.2, -6.2, 1.4, 1.1],
-    [-2.2, 6.2, 1.4, 1.1], [2.2, 6.2, 1.4, 1.1], [1.5, -8.35, 1.2, 0.35], [-1.5, 8.35, 1.2, 0.35]];
-  for (const [cx, cz, rx, rz] of wear) {
-    for (let i = 0; i < 26; i++) {
-      const x = X(cx + (R() + R() - 1) * rx), y = Z(cz + (R() + R() - 1) * rz), rad = 18 + R() * 40;
+  g.restore();
+  // Wear: long dry smears along the net and behind the end lines. Never round spots where a
+  // character stands: those would read as rings on the ground.
+  for (const [cz, rx, rz, n] of [[-0.9, 4.2, 0.5, 60], [0.9, 4.2, 0.5, 60], [-9.9, 4.4, 0.55, 46], [9.9, 4.4, 0.55, 46]]) {
+    for (let i = 0; i < n; i++) {
+      const x = X(((i + R()) / n * 2 - 1) * rx), y = Z(cz + (R() + R() - 1) * rz), rad = 22 + R() * 40;
       const gr = g.createRadialGradient(x, y, 0, x, y, rad);
-      gr.addColorStop(0, `rgba(170,170,100,${0.025 + R() * 0.035})`); gr.addColorStop(1, 'rgba(170,170,100,0)');
+      gr.addColorStop(0, `rgba(176,170,104,${0.025 + R() * 0.03})`); gr.addColorStop(1, 'rgba(176,170,104,0)');
       g.fillStyle = gr; g.fillRect(x - rad, y - rad, 2 * rad, 2 * rad);
     }
   }
@@ -322,33 +347,48 @@ function courtCanvas() {
     gr.addColorStop(0, 'rgba(15,45,25,0.45)'); gr.addColorStop(0.35, 'rgba(15,45,25,0.18)'); gr.addColorStop(1, 'rgba(15,45,25,0)');
     g.fillStyle = gr; g.fillRect(rx, ry, rw, rh);
   }
-  // Painted lines: soft, slightly uneven edges, grass showing through in places.
-  const L = 0.12, hw = COURT.halfW, hl = COURT.halfL;
+  // The net's own shadow: the cords are too thin for the shadow map, so they are baked here along
+  // the (fixed) sun direction.
+  const shx = -SUN.x / SUN.y, shz = -SUN.z / SUN.y, y0n = COURT.netTop - 1, y1n = COURT.netTop;
+  const onGround = (x, y) => [X(x + shx * y), Z(shz * y)];
+  g.strokeStyle = 'rgba(8,36,22,0.2)'; g.lineWidth = 1.4; g.beginPath();
+  for (let x = -cw - 0.3; x <= cw + 0.3; x += 0.1) { g.moveTo(...onGround(x, y0n)); g.lineTo(...onGround(x, y1n)); }
+  for (let y = y0n; y <= y1n; y += 0.1) { g.moveTo(...onGround(-cw - 0.3, y)); g.lineTo(...onGround(cw + 0.3, y)); }
+  g.stroke();
+  // Painted lines: soft, slightly uneven edges, grass showing through in places. They lie inside
+  // the court, as in the rules: the outer edge is the boundary.
+  const L = LINE, hw = cw, hl = cl, az = COURT.attackZ;
   const lines = [
-    [-hw - L / 2, -hl - L / 2, L, 2 * hl + L], [hw - L / 2, -hl - L / 2, L, 2 * hl + L],
-    [-hw - L / 2, -hl - L / 2, 2 * hw + L, L], [-hw - L / 2, hl - L / 2, 2 * hw + L, L],
-    [-hw, -L / 2, 2 * hw, L], [-hw, -2.7 - L / 2, 2 * hw, L], [-hw, 2.7 - L / 2, 2 * hw, L],
+    [-hw, -hl, L, 2 * hl], [hw - L, -hl, L, 2 * hl],
+    [-hw, -hl, 2 * hw, L], [-hw, hl - L, 2 * hw, L],
+    [-hw, -L / 2, 2 * hw, L], [-hw, -az, 2 * hw, L], [-hw, az - L, 2 * hw, L],
   ];
-  for (const s of [-1, 1]) for (const zz of [-2.7, 2.7]) for (const d0 of [0.12, 0.42]) {
-    lines.push([s > 0 ? hw + d0 : -hw - d0 - 0.18, zz - L / 2, 0.18, L]);
+  // Attack line extensions: five 15 cm dashes, 20 cm apart, past each side line.
+  for (const s of [-1, 1]) for (const zz of [-az, az - L]) for (let i = 0; i < 5; i++) {
+    const d0 = 0.2 + i * 0.35;
+    lines.push([s > 0 ? hw + d0 : -hw - d0 - 0.15, zz, 0.15, L]);
+  }
+  // Service zone marks: 15 cm long, 20 cm behind the end line, in line with the side lines.
+  for (const s of [-1, 1]) for (const e of [-1, 1]) {
+    lines.push([s > 0 ? hw - L : -hw, e > 0 ? hl + 0.2 : -hl - 0.35, L, 0.15]);
   }
   const paint = (alpha, grow) => {
     for (const [x, z, w, h] of lines) {
       const px = X(x), py = Z(z), pw = w * sx, ph = h * sz;
-      const along = pw > ph, n = Math.ceil((along ? pw : ph) / 5);
+      const along = pw > ph, len = along ? pw : ph, n = Math.ceil(len / 5), st = len / n;
       for (let i = 0; i < n; i++) {
         const j1 = (R() - 0.5) * 1.6 - grow, j2 = (R() - 0.5) * 1.6 - grow;
         g.fillStyle = `rgba(247,246,236,${alpha * (0.88 + R() * 0.12)})`;
-        if (along) g.fillRect(px + i * 5, py + j1, 5.5, ph - j1 + j2);
-        else g.fillRect(px + j1, py + i * 5, pw - j1 + j2, 5.5);
+        if (along) g.fillRect(px + i * st, py + j1, st + 0.3, ph - j1 + j2);
+        else g.fillRect(px + j1, py + i * st, pw - j1 + j2, st + 0.3);
       }
     }
   };
-  paint(0.22, 1.8);
-  paint(0.93, 0);
-  g.lineWidth = 1.1; g.strokeStyle = 'rgba(80,140,55,0.35)'; g.beginPath();
+  paint(0.2, 1.6);
+  paint(0.97, 0);
+  g.lineWidth = 1.1; g.strokeStyle = 'rgba(80,140,55,0.28)'; g.beginPath();
   for (const [x, z, w, h] of lines) {
-    for (let i = 0; i < (w * h) * 900; i++) {
+    for (let i = 0; i < (w * h) * 700; i++) {
       const px = X(x + R() * w), py = Z(z + R() * h), a2 = (R() - 0.5) * 0.6, len = 4 + R() * 6;
       g.moveTo(px, py); g.lineTo(px + Math.sin(a2) * len, py + Math.cos(a2) * len);
     }
@@ -358,7 +398,7 @@ function courtCanvas() {
 }
 
 function apronCanvas() {
-  const W = 1024, H = 1320, c = canvas(W, H), g = c.getContext('2d');
+  const W = 1024, H = 1508, c = canvas(W, H), g = c.getContext('2d');
   const sx = W / (2 * APRON.hw), sz = H / (2 * APRON.hl);
   const X = (x) => (x + APRON.hw) * sx, Z = (z) => (z + APRON.hl) * sz;
   const R = rng(21);
@@ -393,22 +433,20 @@ function apronCanvas() {
   // Baked occlusion around everything standing on the apron.
   const ao = (x0, z0, x1, z1, blur, alpha = 0.55) => softShape(g,
     () => g.fillRect(X(x0), Z(z0), (x1 - x0) * sx, (z1 - z0) * sz), `rgba(40,30,20,${alpha})`, blur);
-  ao(-5.85, -9.35, 5.85, 9.35, 22, 0.6);                                  // kerb
+  const kx = KX + 0.45, kz = KZ + 0.45;
+  ao(-kx, -kz, kx, kz, 22, 0.6);                                           // kerb
   for (const s of [-1, 1]) {
-    ao(s > 0 ? 5.9 : -8.85, -8.85, s > 0 ? 8.85 : -5.9, 8.85, 18, 0.5); // stands
-    ao(s * 7.25 - 1.45, -0.55, s * 7.25 + 1.45, 0.55, 14, 0.4);          // centre pillars
-    for (const hs of [-1, 1]) ao(s * 6.55 - 0.3, hs * 9.75 - 0.3, s * 6.55 + 0.3, hs * 9.75 + 0.3, 12, 0.45);
+    ao(s > 0 ? STAND_X : -STAND_X - 3, -KZ, s > 0 ? STAND_X + 3 : -STAND_X, KZ, 18, 0.5);
+    for (const hs of [-1, 1]) ao(s * LAMP.x - 0.3, hs * LAMP.z - 0.3, s * LAMP.x + 0.3, hs * LAMP.z + 0.3, 12, 0.45);
   }
-  ao(-6.8, -14, 6.8, -10.35, 26, 0.5);                                     // far pavilion
-  for (const s of [-1, 1]) ao(s * 7.7 - 1, -13.3, s * 7.7 + 1, -11.3, 22, 0.55);
-  ao(-4.1, 10.7, 4.1, 11.3, 14, 0.45);                                     // team bench
-  for (const x of [-6.6, -2.2, 2.2, 6.6]) ao(x - 0.75, 11.15, x + 0.75, 12.65, 16, 0.45);
-  ao(-7.2, 12.35, 7.2, 13.2, 18, 0.5);                                     // low hedge
+  ao(-7.4, TIER_Z - 4, 7.4, TIER_Z, 20, 0.55);                             // far grandstand
+  ao(-4.1, 10.7 + NEAR_Z, 4.1, 11.3 + NEAR_Z, 14, 0.45);                   // team bench
+  for (const x of [-6.6, -2.2, 2.2, 6.6]) ao(x - 0.75, 11.15 + NEAR_Z, x + 0.75, 12.65 + NEAR_Z, 16, 0.45);
   // Fallen leaves.
   const leafCols = ['#d98c3a', '#e8b04a', '#b8663a', '#9aa64a', '#c9772f'];
   for (let i = 0; i < 160; i++) {
     let x, z;
-    do { x = (R() - 0.5) * 2 * APRON.hw; z = (R() - 0.5) * 2 * APRON.hl; } while (Math.abs(x) < 5.9 && Math.abs(z) < 9.4);
+    do { x = (R() - 0.5) * 2 * APRON.hw; z = (R() - 0.5) * 2 * APRON.hl; } while (Math.abs(x) < kx && Math.abs(z) < kz);
     g.save(); g.translate(X(x), Z(z)); g.rotate(R() * 6.28);
     g.fillStyle = leafCols[Math.floor(R() * leafCols.length)];
     g.beginPath(); g.ellipse(0, 0, 3.5 + R() * 2.5, 1.8 + R(), 0, 0, Math.PI * 2); g.fill();
@@ -432,19 +470,45 @@ function meadowCanvas(size) {
   }
   // Occlusion where the apron and pavilion meet the lawn.
   softShape(g, () => g.fillRect(X(-APRON.hw), X(-APRON.hl), 2 * APRON.hw * k, 2 * APRON.hl * k), 'rgba(25,45,20,0.6)', 10);
-  softShape(g, () => g.fillRect(X(-6.8), X(-14.2), 13.6 * k, 4 * k), 'rgba(25,45,20,0.6)', 12);
-  softShape(g, () => g.fillRect(X(-8.9), X(14.2), 17.8 * k, 1.2 * k), 'rgba(25,45,20,0.5)', 10);
-  softShape(g, () => g.fillRect(X(-8.9), X(-15.4), 17.8 * k, 1.2 * k), 'rgba(25,45,20,0.5)', 10);
+  softShape(g, () => g.fillRect(X(-8.9), X(-14.2 + FAR_Z), 17.8 * k, 4 * k), 'rgba(25,45,20,0.6)', 12);
   return c;
 }
 
+// One 10 cm mesh of knotted cord. Slightly thicker than real cord so it survives minification.
 function netCanvas() {
   const c = canvas(64, 64), g = c.getContext('2d');
-  g.clearRect(0, 0, 64, 64);
-  g.fillStyle = 'rgba(22,28,40,0.95)';
+  g.fillStyle = 'rgba(18,24,34,0.96)';
   g.fillRect(0, 0, 64, 8); g.fillRect(0, 0, 8, 64);
-  g.fillStyle = 'rgba(255,255,255,0.25)';
+  g.beginPath(); g.arc(4, 4, 7.5, 0, Math.PI * 2); g.fill();               // knot (cut by the tile edge)
+  g.fillStyle = 'rgba(255,255,255,0.3)';
   g.fillRect(0, 1, 64, 2); g.fillRect(1, 0, 2, 64);
+  return c;
+}
+
+// Tileable turf: thousands of overlapping blades, normalised to a mean of 0.5 so the shader can
+// use it as a pure detail multiplier over the painted court.
+function turfCanvas() {
+  const S = 512, c = canvas(S, S), g = c.getContext('2d'), R = rng(31);
+  g.fillStyle = '#3c3c34'; g.fillRect(0, 0, S, S);
+  g.lineCap = 'round';
+  for (let i = 0; i < 9000; i++) {
+    const x = R() * S, y = R() * S, a = (R() - 0.5) * 1.5, len = 9 + R() * 20;
+    const v = 60 + (i / 9000) * 90 + R() * 70, w = R();
+    g.strokeStyle = `rgba(${v * (0.92 + 0.2 * w) | 0},${v | 0},${v * (0.74 + 0.14 * w) | 0},0.85)`;
+    g.lineWidth = 1 + R() * 1.4;
+    for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
+      const px = x + ox, py = y + oy;
+      if (px < -32 || px > S + 32 || py < -32 || py > S + 32) continue;
+      g.beginPath(); g.moveTo(px, py);
+      g.quadraticCurveTo(px + Math.sin(a) * len * 0.4, py - len * 0.6, px + Math.sin(a) * len, py - Math.cos(a) * len);
+      g.stroke();
+    }
+  }
+  const img = g.getImageData(0, 0, S, S), d = img.data, m = [0, 0, 0];
+  for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) m[k] += d[i + k];
+  for (let k = 0; k < 3; k++) m[k] = 127.5 / (m[k] / (S * S));
+  for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) d[i + k] = Math.min(255, d[i + k] * m[k]);
+  g.putImageData(img, 0, 0);
   return c;
 }
 
@@ -540,11 +604,32 @@ function skyCanvas() {
 }
 
 // ---------------------------------------------------------------- shared shader patch
-const U = { uTime: { value: 0 }, uDetail: { value: null }, uCloud: { value: null } };
+const U = { uTime: { value: 0 }, uDetail: { value: null }, uCloud: { value: null }, uTurf: { value: null } };
 
-function patch(mat, { detail = false, sway = false, instSway = false, cloud = true, wave = false } = {}) {
+// Crowd motion, all on the GPU. aPart: 0 body, 1 head, 2 / 3 arms. iMove: phase, speed, bob, keen
+// fan. iWave: stadium wave phase, takes part.
+const FAN_HEAD = `
+        attribute float aPart; attribute vec4 iMove; attribute vec2 iWave;
+        attribute vec3 iShirt; attribute vec3 iSkin; attribute vec3 iSleeve;
+        varying vec3 vFan;`;
+const FAN_NORMAL = `
+        float fWave = pow(max(0.0, sin(uTime * 0.9 + iWave.x)), 6.0) * iWave.y;
+        float fBob = abs(sin(uTime * iMove.y + iMove.x)) * iMove.z + fWave * 0.26;
+        float fSq = 1.0 + sin(uTime * iMove.y * 2.0 + iMove.x) * 0.035;
+        float fLift = min(1.0, fWave * 1.4 + (iMove.w > 0.5 ? 0.55 + 0.45 * sin(uTime * 3.0 + iMove.x) : 0.08));
+        float fSide = aPart > 2.5 ? 1.0 : -1.0, fA = fSide * (0.25 + fLift * 2.6);
+        mat2 fR = mat2(cos(fA), sin(fA), -sin(fA), cos(fA));
+        if (aPart > 1.5) objectNormal.xy = fR * objectNormal.xy;`;
+const FAN_VERTEX = `
+        vFan = aPart < 0.5 ? iShirt : (aPart < 1.5 ? iSkin : iSleeve);
+        if (aPart < 0.5) transformed.y = transformed.y * fSq + 0.29;
+        else if (aPart < 1.5) transformed.y += 0.66 * fSq;
+        else { transformed.y -= 0.15; transformed.xy = fR * transformed.xy + vec2(fSide * 0.2, 0.48 * fSq); }
+        transformed.y += fBob;`;
+
+function patch(mat, { detail = false, sway = false, instSway = false, cloud = true, wave = false, turf = 0, fans = false } = {}) {
   mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uTime = U.uTime; sh.uniforms.uDetail = U.uDetail; sh.uniforms.uCloud = U.uCloud;
+    sh.uniforms.uTime = U.uTime; sh.uniforms.uDetail = U.uDetail; sh.uniforms.uCloud = U.uCloud; sh.uniforms.uTurf = U.uTurf;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
         uniform float uTime;
@@ -552,8 +637,12 @@ function patch(mat, { detail = false, sway = false, instSway = false, cloud = tr
         varying vec3 vWNrm;
         ${detail ? 'attribute float aMat; varying float vMat;' : ''}
         ${sway ? 'attribute float aSway;' : ''}
-        ${wave ? 'attribute float aWave;' : ''}`)
+        ${wave ? 'attribute float aWave;' : ''}
+        ${fans ? FAN_HEAD : ''}`)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+        ${fans ? FAN_NORMAL : ''}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
+        ${fans ? FAN_VERTEX : ''}
         ${sway ? `transformed.x += sin(uTime * 1.5 + position.x * 0.45 + position.z * 0.3) * 0.06 * aSway;
                   transformed.z += sin(uTime * 1.2 + position.x * 0.25 - position.z * 0.4) * 0.04 * aSway;` : ''}
         ${instSway ? `{ vec3 ip = instanceMatrix[3].xyz; float w = transformed.y * 5.0;
@@ -576,10 +665,19 @@ function patch(mat, { detail = false, sway = false, instSway = false, cloud = tr
         uniform float uTime;
         uniform sampler2D uDetail;
         uniform sampler2D uCloud;
+        uniform sampler2D uTurf;
+        ${fans ? 'varying vec3 vFan;' : ''}
         varying vec3 vWPos;
         varying vec3 vWNrm;
         ${detail ? 'varying float vMat;' : ''}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
+        ${fans ? 'diffuseColor.rgb *= vFan;' : ''}
+        ${turf ? `{ // Two scales at different angles hide the tiling; paint (near white) keeps most of its cover.
+          vec3 t1 = texture2D(uTurf, vWPos.xz / 1.5).rgb;
+          vec3 t2 = texture2D(uTurf, vec2(vWPos.x * 0.8 - vWPos.z * 0.6, vWPos.x * 0.6 + vWPos.z * 0.8) / 3.7).rgb;
+          float paint = smoothstep(0.3, 0.7, diffuseColor.b);
+          diffuseColor.rgb *= mix(vec3(1.0), (t1 + t2) * mix(vec3(1.0), t1 * 2.0, 0.5), ${turf.toFixed(2)} * (1.0 - 0.75 * paint));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.97, 0.98, 1.0), 0.55 * paint); }` : ''}
         ${detail ? `
         float mid = floor(vMat + 0.5);
         vec3 an = abs(normalize(vWNrm));
@@ -592,7 +690,7 @@ function patch(mat, { detail = false, sway = false, instSway = false, cloud = tr
         else if (mid == 3.0) dk = mix(0.9, 1.05, dt.b);
         else if (mid == 5.0) dk = mix(0.78, 1.12, dt.b);
         else if (mid == 6.0) {
-          float chip = smoothstep(0.75, 0.78, dt.a);
+          float chip = smoothstep(0.9, 0.93, dt.a);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.58, 0.5) * mix(0.85, 1.1, dt.r), chip);
           dk = mix(0.92, 1.05, dt.r);
         }
@@ -604,7 +702,7 @@ function patch(mat, { detail = false, sway = false, instSway = false, cloud = tr
         else if (mid == 3.0) roughnessFactor = 0.95;
         else if (mid == 4.0) roughnessFactor = 0.32;
         else if (mid == 5.0) roughnessFactor = 0.82;
-        else if (mid == 6.0) roughnessFactor = mix(0.5, 0.9, smoothstep(0.75, 0.78, dt.a));
+        else if (mid == 6.0) roughnessFactor = mix(0.5, 0.9, smoothstep(0.9, 0.93, dt.a));
         else if (mid == 8.0) roughnessFactor = 0.3;` : ''}`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
         ${detail ? 'if (mid == 4.0) metalnessFactor = 0.85;' : ''}`)
@@ -613,7 +711,7 @@ function patch(mat, { detail = false, sway = false, instSway = false, cloud = tr
                     outgoingLight *= 1.0 - 0.2 * cl; }` : ''}
         #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => `arena-${detail}-${sway}-${instSway}-${cloud}-${wave}`;
+  mat.customProgramCacheKey = () => `arena-${detail}-${sway}-${instSway}-${cloud}-${wave}-${turf}-${fans}`;
   return mat;
 }
 
@@ -643,62 +741,91 @@ function buildKerb(B, R) {
 }
 
 function buildNet(B, scene, aniso) {
-  const postTop = COURT.netTop + 0.4, base = PLINTH_H + 0.6;
+  const top = COURT.netTop, low = top - 1, postTop = top + 0.12;
+  const rod = (a, b, r, color, mat = M.fabric, seg = 6) => {
+    const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), len = d.length();
+    const e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.divideScalar(len)));
+    B.add(cyl(r, r, len, seg), color, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], { rot: [e.x, e.y, e.z], mat, ao: 0 });
+  };
+  const nw = COURT.halfW + 0.35;                                            // the net ends past the antennae
   for (const sx of [-1, 1]) {
-    const x = sx * KX;
-    B.add(cyl(0.24, 0.28, 0.14, 20), C.iron, [x, base + 0.07, 0], { mat: M.metal, ao: 0 });
-    B.add(cyl(0.11, 0.11, postTop - base, 16), C.white, [x, (postTop + base) / 2, 0], { mat: M.gloss, ao: 0.05 });
-    B.add(cyl(0.13, 0.13, 0.55, 16), C.navy, [x, base + 0.42, 0], { mat: M.fabric, ao: 0 });   // padding
-    B.add(SPH, C.yellow, [x, postTop + 0.05, 0], { scl: [0.17, 0.17, 0.17], mat: M.gloss, ao: 0 });
-    const ax = sx * COURT.halfW, seg = 0.1;
-    for (let i = 0; i < 16; i++) {
-      B.add(cyl(0.026, 0.026, seg, 6), i % 2 ? C.white : 0xe8383d, [ax, 1.05 + seg * (i + 0.5), 0.03], { mat: M.gloss, ao: 0 });
+    const x = sx * POST_X;
+    B.add(cyl(0.3, 0.34, 0.05, 20), C.iron, [x, 0.025, 0], { mat: M.metal, ao: 0 });
+    B.add(cyl(0.055, 0.055, postTop, 12), 0xdfe4ea, [x, postTop / 2, 0], { mat: M.metal, ao: 0.05 });
+    B.add(roundedBox(0.26, 1.75, 0.26, 0.09), C.navy, [x, 0.95, 0], { mat: M.fabric, ao: 0.3 });   // padding
+    B.add(roundedBox(0.275, 0.16, 0.275, 0.05), C.yellow, [x, 1.62, 0], { mat: M.fabric, ao: 0 });
+    B.add(cyl(0.075, 0.075, 0.07, 12), C.iron, [x, postTop, 0], { mat: M.metal, ao: 0 });
+    B.add(roundedBox(0.12, 0.2, 0.14, 0.03), C.iron, [x + sx * 0.1, 2.02, 0], { mat: M.metal, ao: 0 }); // winch
+    // Head cable, foot cord and the tension lines in between.
+    rod([sx * nw, top - 0.04, 0], [x, top - 0.02, 0], 0.014, 0x30363f);
+    rod([sx * nw, low + 0.03, 0], [x, low + 0.05, 0], 0.011, 0xe9e6dc);
+    rod([sx * nw, top - 0.4, 0], [x, top - 0.3, 0], 0.008, 0xe9e6dc);
+    rod([sx * nw, low + 0.3, 0], [x, low + 0.4, 0], 0.008, 0xe9e6dc);
+    // Antenna: 1.8 m rod, 0.8 above the net, 10 cm red and white bands.
+    for (let i = 0; i < 18; i++) {
+      B.add(cyl(0.024, 0.024, 0.1, 6), i % 2 ? C.white : 0xe3262c, [sx * COURT.halfW, low + 0.1 * (i + 0.5), 0.035], { mat: M.gloss, ao: 0 });
     }
+    B.add(roundedBox(0.075, 0.98, 0.03, 0.01), C.white, [sx * (COURT.halfW - 0.03), low + 0.5, 0], { mat: M.fabric, ao: 0.05 }); // side band
+    B.add(roundedBox(0.05, 1, 0.035, 0.012), C.white, [sx * nw, low + 0.5, 0], { mat: M.fabric, ao: 0 });   // end dowel
   }
-  const w = 2 * KX - 0.22;
-  B.add(roundedBox(w, 0.1, 0.05, 0.02, 1), C.white, [0, COURT.netTop - 0.05, 0], { mat: M.fabric, ao: 0.05 });
-  B.add(roundedBox(w, 0.05, 0.035, 0.015, 1), C.white, [0, 1.07, 0], { mat: M.fabric, ao: 0.05 });
-  const t = tex(netCanvas(), aniso, { repeat: [w / 0.14, 0.86 / 0.14] });
-  const net = new THREE.Mesh(new THREE.PlaneGeometry(w, 0.86),
+  B.add(roundedBox(2 * nw, 0.11, 0.05, 0.02), 0xfffdf6, [0, top - 0.055, 0], { mat: M.fabric, ao: 0.12 });
+  B.add(roundedBox(2 * nw, 0.055, 0.035, 0.015), C.white, [0, low + 0.03, 0], { mat: M.fabric, ao: 0.05 });
+  const t = tex(netCanvas(), aniso, { repeat: [(2 * nw) / 0.1, 10] });
+  const net = new THREE.Mesh(new THREE.PlaneGeometry(2 * nw, 1),
     new THREE.MeshStandardMaterial({ map: t, transparent: true, side: THREE.DoubleSide, depthWrite: false, roughness: 0.9 }));
-  net.position.set(0, 1.52, 0);
+  net.position.set(0, low + 0.5, 0);
   net.renderOrder = 2;
   scene.add(net);
 }
 
-function buildStands(B, seats, R) {
-  const back = 8.3, z0 = 0.62, z1 = 8.75, len = z1 - z0;
-  for (const sx of [-1, 1]) for (const hs of [-1, 1]) {
-    const team = hs > 0 ? BLUE : CORAL;
-    const zc = hs * (z0 + len / 2);
+// Side stands, one batch per quarter so the off-screen ones can be skipped.
+function buildStands(quarters, R) {
+  const z0 = 0.62, z1 = KZ - 0.1, len = z1 - z0, x0 = STAND_X, back = x0 + 2.35;
+  for (const { sx, hs, B, seats } of quarters) {
+    const team = hs > 0 ? BLUE : CORAL, zc = hs * (z0 + len / 2);
     for (let i = 0; i < 3; i++) {
-      const front = 5.95 + 0.72 * i, h = 0.36 + 0.36 * i, dep = back - front;
+      const front = x0 + 0.72 * i, h = 0.36 + 0.36 * i, dep = back - front;
       B.add(roundedBox(dep, h, len, 0.08), jitter(C.stone, R, 0.03), [sx * (front + dep / 2), h / 2, zc], { mat: M.stone, ao: 0.3 });
       // Riser paint band (faces the court) and a wooden bench plank with end caps.
       B.add(roundedBox(0.03, 0.12, len - 0.1, 0.01, 1), team, [sx * (front - 0.005), h - 0.1, zc], { mat: M.paint, ao: 0 });
       B.add(roundedBox(0.34, 0.08, len - 0.3, 0.03, 1), jitter(C.wood, R, 0.06), [sx * (front + 0.26), h + 0.04, zc], { mat: M.woodV, ao: 0.1 });
-      for (const e of [-1, 1]) {
-        B.add(roundedBox(0.36, 0.1, 0.06, 0.02, 1), C.woodDark, [sx * (front + 0.26), h + 0.045, zc + e * (len - 0.3) / 2], { mat: M.wood, ao: 0 });
-      }
       for (let z = z0 + 0.32; z < z1 - 0.2; z += 0.58) {
-        seats.push({ x: sx * (front + 0.5), y: h + 0.02, z: hs * z, team: hs > 0 ? 'player' : 'rival', axis: 'x' });
+        if (R() < 0.1) continue;
+        seats.push({ x: sx * (front + 0.5), y: h + 0.02, z: hs * z, team: hs > 0 ? 'player' : 'rival', yaw: -sx * Math.PI / 2, wave: -hs * z * 0.45 + (sx > 0 ? 0 : 2) });
       }
     }
     B.add(roundedBox(0.5, 1.9, len + 0.2, 0.1), team, [sx * (back + 0.25), 0.95, zc], { mat: M.paint, ao: 0.3 });
     B.add(roundedBox(0.68, 0.18, len + 0.36, 0.06), C.stoneLight, [sx * (back + 0.25), 1.99, zc], { mat: M.stone, ao: 0 });
     for (const ez of [z0 - 0.12, z1 + 0.12]) {
-      B.add(roundedBox(back + 0.5 - 5.9, 0.6, 0.22, 0.06), C.stoneLight, [sx * ((5.9 + back + 0.5) / 2), 0.3, hs * ez], { mat: M.stone, ao: 0.3 });
+      B.add(roundedBox(back + 0.5 - x0, 0.6, 0.22, 0.06), C.stoneLight, [sx * ((x0 + back + 0.5) / 2), 0.3, hs * ez], { mat: M.stone, ao: 0.3 });
     }
-  }
-  for (const sx of [-1, 1]) {
-    B.add(roundedBox(2.7, 1.5, 0.95, 0.14), C.stoneLight, [sx * 7.25, 0.75, 0], { mat: M.stone, ao: 0.35 });
-    B.add(roundedBox(2.86, 0.2, 1.1, 0.07), C.navy, [sx * 7.25, 1.6, 0], { mat: M.paint, ao: 0 });
-    B.add(SPH, C.white, [sx * 7.25, 2.2, 0], { rot: [0.4, 0.3, 0], scl: [0.5, 0.5, 0.5], mat: M.gloss, ao: 0.15 });
-    B.add(SPH, C.yellow, [sx * 7.25, 2.2, 0], { rot: [0.4, 0.3, 0.2], scl: [0.512, 0.2, 0.512], mat: M.gloss, ao: 0 });
+    if (hs < 0) {                                                           // centre pillar with a ball
+      const px = sx * (x0 + 1.3);
+      B.add(roundedBox(2.7, 1.5, 0.95, 0.14), C.stoneLight, [px, 0.75, 0], { mat: M.stone, ao: 0.35 });
+      B.add(roundedBox(2.86, 0.2, 1.1, 0.07), C.navy, [px, 1.6, 0], { mat: M.paint, ao: 0 });
+      B.add(SPH, C.white, [px, 2.2, 0], { rot: [0.4, 0.3, 0], scl: [0.5, 0.5, 0.5], mat: M.gloss, ao: 0.15 });
+      B.add(SPH, C.yellow, [px, 2.2, 0], { rot: [0.4, 0.3, 0.2], scl: [0.512, 0.2, 0.512], mat: M.gloss, ao: 0 });
+    }
   }
 }
 
-function buildRivalPavilion(B, cloth, scene, aniso) {
+// Rows behind the rival end line: the part of the crowd a portrait phone always sees.
+function buildFarStand(B, seats, R) {
+  const w = 14.2;
+  for (let i = 0; i < 3; i++) {
+    const front = TIER_Z - 0.7 * i, h = 0.4 + 0.4 * i, dep = 2.3 - 0.7 * i;
+    B.add(roundedBox(w, h, dep, 0.08), jitter(C.stone, R, 0.03), [0, h / 2, front - dep / 2], { mat: M.stone, ao: 0.35 });
+    B.add(roundedBox(w - 0.1, 0.13, 0.03, 0.01), CORAL, [0, h - 0.11, front + 0.005], { mat: M.paint, ao: 0 });
+    B.add(roundedBox(w - 0.3, 0.08, 0.34, 0.03), jitter(C.wood, R, 0.06), [0, h + 0.04, front - 0.26], { mat: M.wood, ao: 0.1 });
+    for (let x = -w / 2 + 0.4; x < w / 2 - 0.2; x += 0.58) {
+      if (Math.abs(x) < 0.5 || R() < 0.08) continue;                        // aisle
+      seats.push({ x, y: h + 0.02, z: front - 0.45, team: 'rival', yaw: 0, wave: -x * 0.45 });
+    }
+  }
+}
+
+function buildRivalPavilion(F, cloth, scene, aniso) {
+  const B = F.shifted(0, FAR_Z);                                            // authored at the v2 position
   const team = CORAL, light = C.coralLight;
   B.add(roundedBox(13.6, 0.22, 0.6, 0.06), C.stoneDark, [0, 0.11, -10.6], { mat: M.stone, ao: 0.2 });
   B.add(roundedBox(13.4, 0.46, 3.6, 0.1), C.stone, [0, 0.23, -12.3], { mat: M.stone, ao: 0.3 });
@@ -717,7 +844,7 @@ function buildRivalPavilion(B, cloth, scene, aniso) {
     B.add(SPH, light, [x, 3.78, z], { scl: [0.8, 0.6, 0.8], mat: M.paint, ao: 0.1 });
     B.add(SPH, C.yellow, [x, 4.46, z], { scl: [0.18, 0.18, 0.18], mat: M.gloss, ao: 0 });
     B.add(cyl(0.045, 0.045, 1.7, 8), C.iron, [x, 5.3, z], { mat: M.metal, ao: 0 });
-    cloth.push({ kind: 'flag', x, y: 5.85, z, color: team });
+    cloth.push({ kind: 'flag', x, y: 5.85, z: z + FAR_Z, color: team });
   }
   const zb = -11.35, y0 = 4.0, sag = 0.7, N = 24;
   for (let i = 0; i < N; i++) {
@@ -768,23 +895,24 @@ function buildRivalPavilion(B, cloth, scene, aniso) {
     alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.95,
   }));
   const aw = new THREE.Mesh(geo, mat);
-  aw.castShadow = aw.receiveShadow = true;
+  aw.position.z = FAR_Z;
   scene.add(aw);
   const et = tex(emblemCanvas('rival'), aniso);
   const face = new THREE.Mesh(new THREE.PlaneGeometry(4.1, 1.6),
     new THREE.MeshStandardMaterial({ map: et, emissiveMap: et, emissive: 0xffffff, emissiveIntensity: 0.45, roughness: 0.35 }));
-  face.position.set(0, 4.35, -13.7 + 0.215);
+  face.position.set(0, 4.35, -13.7 + 0.215 + FAR_Z);
   scene.add(face);
 }
 
 // Player side: reads well from behind — team bench, planters, banners, a low hedge.
-function buildPlayerTerrace(B, F, seats, cloth, R) {
+function buildPlayerTerrace(F0, seats, R) {
+  const B = F0.shifted(0, NEAR_Z), F = B;
   const z = 10.95;
   B.add(roundedBox(8.2, 0.09, 0.5, 0.03, 1), jitter(C.wood, R, 0.04), [0, 0.5, z], { mat: M.wood, ao: 0.1 });
   B.add(roundedBox(8.2, 0.42, 0.08, 0.03, 1), BLUE, [0, 0.86, z + 0.24], { rot: [-0.12, 0, 0], mat: M.paint, ao: 0.15 });
   for (const e of [-1, 1]) B.add(roundedBox(0.07, 0.48, 0.52, 0.02, 1), C.woodDark, [e * 4.12, 0.72, z + 0.02], { mat: M.wood, ao: 0 });
   for (const x of [-3.7, 0, 3.7]) B.add(roundedBox(0.34, 0.46, 0.5, 0.06), C.stoneDark, [x, 0.23, z], { mat: M.stone, ao: 0.3 });
-  for (let i = 0; i < 7; i++) seats.push({ x: -3.3 + i * 1.1 + (R() - 0.5) * 0.15, y: 0.55, z: z - 0.02, team: 'player', axis: 'z' });
+  for (let i = 0; i < 7; i++) seats.push({ x: -3.3 + i * 1.1 + (R() - 0.5) * 0.15, y: 0.55, z: z - 0.02 + NEAR_Z, team: 'player', yaw: Math.PI, wave: null });
   const fc = [0xff7eb6, 0xfff3df, 0xffd24a, 0xc8a2ff, 0xff9a5a];
   for (const x of [-6.6, -2.2, 2.2, 6.6]) {
     B.add(roundedBox(1.3, 0.62, 1.3, 0.12), C.stone, [x, 0.31, 11.9], { mat: M.stone, ao: 0.35 });
@@ -823,7 +951,7 @@ function addTree(B, x, z, s, R, smooth = true) {
   const blobs = [[0, 0, 0, 1.15], [0.55, -0.25, 0.2, 0.82], [-0.5, -0.3, -0.15, 0.84], [0.05, 0.55, -0.1, 0.72]];
   blobs.forEach(([dx, dy, dz, r], i) => {
     const c = jitter(C.leaf[Math.min(3, i + Math.floor(R() * 2))], R, 0.06);
-    B.add(smooth ? SPH : SPH_MID, c, [x + dx * s, top + dy * s, z + dz * s], { rot: [0, R() * 6, 0], scl: [r * s, r * s * 0.92, r * s], ao: 0.45, mat: M.leaf, sway: 1.0 * s });
+    B.add(smooth ? SPH_MID : SPH_FAR, c, [x + dx * s, top + dy * s, z + dz * s], { rot: [0, R() * 6, 0], scl: [r * s, r * s * 0.92, r * s], ao: 0.45, mat: M.leaf, sway: 1.0 * s });
   });
 }
 
@@ -856,52 +984,45 @@ function addBallCrate(B, x, z, R) {
   }
 }
 
-function buildGrounds(B, F, blobs, R) {
-  for (const sx of [-1, 1]) B.add(roundedBox(0.9, 1.0, 20.6, 0.35), C.hedge, [sx * 9.3, 0.5, 0], { mat: M.leaf, ao: 0.45 });
-  for (const sx of [-1, 1]) for (const hs of [-1, 1]) addLamp(B, sx * 6.55, hs * 9.75);
-  addBallCrate(B, -7.7, 10.25, R);
-  addBallCrate(B, 8.2, -9.95, R);
-  B.add(cyl(0.3, 0.3, 0.6, 16), BLUE, [7.75, 0.3, 10.2], { mat: M.gloss, ao: 0.3 });
-  B.add(cyl(0.32, 0.32, 0.1, 16), C.white, [7.75, 0.64, 10.2], { mat: M.gloss, ao: 0 });
-  const bushSpots = [];
+function buildGrounds(F, blobs, R) {
+  const hedgeX = STAND_X + 3.3;
+  for (const sx of [-1, 1]) F.add(roundedBox(0.9, 1.0, 2 * KZ + 2.6, 0.35), C.hedge, [sx * hedgeX, 0.5, 0], { mat: M.leaf, ao: 0.45 });
+  for (const sx of [-1, 1]) for (const hs of [-1, 1]) addLamp(F, sx * LAMP.x, hs * LAMP.z);
+  const cz = KZ + 1.35;
+  addBallCrate(F, -5.4, cz, R);
+  F.add(cyl(0.3, 0.3, 0.6, 16), BLUE, [5.3, 0.3, cz], { mat: M.gloss, ao: 0.3 });
+  F.add(cyl(0.32, 0.32, 0.1, 16), C.white, [5.3, 0.64, cz], { mat: M.gloss, ao: 0 });
   for (const sx of [-1, 1]) {
-    bushSpots.push([sx * 8.7, 9.9, 0.6], [sx * 9.2, 11.2, 0.72], [sx * 8.4, 12.4, 0.62],
-      [sx * 7.6, -9.65, 0.55], [sx * 8.9, -10.4, 0.68], [sx * 9.3, -13.6, 0.8], [sx * 9.6, -12.0, 0.7]);
+    for (const [x, z, r] of [[9.6, KZ + 1, 0.6], [10.2, KZ + 2.3, 0.72], [8.9, KZ + 3.4, 0.62],
+      [8.6, -KZ - 1.1, 0.55], [9.2, -KZ - 2.2, 0.72], [9.0, -KZ - 3.6, 0.8], [10.6, -KZ - 1.6, 0.7]]) addBush(F, sx * x, z, r, R, 7);
   }
-  for (const [x, z, r] of bushSpots) addBush(B, x, z, r, R, 7);
-
-  const tree = (x, z, sc) => { addTree(F, x, z, sc, R, z > -4); blobs.push([x + 0.55 * sc, z - 0.4 * sc, 1.6 * sc, 1.35 * sc]); };
+  const tree = (x, z, sc, smooth = false) => { addTree(F, x, z, sc, R, smooth); blobs.push([x + 0.55 * sc, z - 0.4 * sc, 1.6 * sc, 1.35 * sc]); };
   const bush = (x, z, r) => { addBush(F, x, z, r, R, 6); blobs.push([x + 0.25, z - 0.15, r * 1.4, r * 1.2]); };
-  F.add(roundedBox(17.6, 0.95, 1.0, 0.38), C.hedge, [0, 0.48, -14.75], { mat: M.leaf, ao: 0.45 });
-  for (let row = 0; row < 2; row++) for (let x = -11 + row * 1.3; x <= 11; x += 2.6) {
-    tree(x + (R() - 0.5) * 0.8, -(16.2 + row * 2.0 + (R() - 0.5) * 0.6), 0.95 + R() * 0.4);
+  // Behind the rival pavilion: hedge and a tree line. Only tall top pads or wide windows see this far.
+  F.add(roundedBox(19, 0.95, 1.0, 0.38), C.hedge, [0, 0.48, -14.9 + FAR_Z], { mat: M.leaf, ao: 0.45 });
+  for (let row = 0; row < 2; row++) for (let x = -13 + (row % 2) * 1.4; x <= 13; x += 2.8) {
+    tree(x + (R() - 0.5) * 0.9, FAR_Z - (16.4 + row * 2.6 + (R() - 0.5) * 0.8), 1.05 + R() * 0.45 + row * 0.08);
   }
+  for (const sx of [-1, 1]) for (const z of [-KZ - 4.4, -KZ - 1.4]) tree(sx * (11.9 + (R() - 0.5) * 0.5), z, 1.0 + R() * 0.3);
+  // In front of the player terrace: flower beds, a stepping-stone path, one row of trees.
   for (const sx of [-1, 1]) {
-    const bx = sx * 4.4, bz = 14.2;
+    const bx = sx * 4.4, bz = 14.2 + NEAR_Z;
     F.add(roundedBox(3.4, 0.34, 1.4, 0.1), C.stone, [bx, 0.17, bz], { mat: M.stone, ao: 0.3 });
     F.add(roundedBox(3.1, 0.1, 1.1, 0.04, 1), 0x6b4a30, [bx, 0.34, bz], { ao: 0 });
     const cols = [0xff7eb6, 0xfff3df, 0xffd24a, 0xc8a2ff, 0xff9a5a, 0xff5a7a];
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 26; i++) {
       const fx = bx + (R() - 0.5) * 2.9, fz = bz + (R() - 0.5) * 0.95;
       F.add(SPH_LO, C.leaf[2], [fx, 0.42, fz], { scl: [0.13, 0.1, 0.13], mat: M.leaf, ao: 0.2, sway: 0.3 });
       F.add(SPH_LO, cols[i % cols.length], [fx, 0.53, fz], { scl: [0.08, 0.065, 0.08], ao: 0, sway: 0.3 });
     }
-    bush(sx * 7.3, 14.0, 0.75);
-    bush(sx * 1.7, 13.9, 0.45);
+    bush(sx * 7.3, bz - 0.2, 0.75);
+    bush(sx * 1.7, bz - 0.3, 0.45);
+    for (const x of [2.9, 5.6, 8.3, 11]) tree(sx * x + (R() - 0.5) * 0.7, bz + 2 + (R() - 0.5) * 0.5, 0.95 + R() * 0.4, true);
   }
-  for (let i = 0, z = 13.4; z < 21; i++, z += 0.82) {
-    for (const sx of [-1, 1]) {
-      F.add(roundedBox(0.9, 0.1, 0.66, 0.08), jitter(i % 3 ? C.stone : C.stoneDark, R, 0.05),
-        [sx * 0.5 + (i % 2 ? 0.12 : -0.12), 0.03, z], { rot: [0, (R() - 0.5) * 0.2, 0], mat: M.stone, ao: 0.1 });
-    }
+  for (let i = 0, z = 13.5 + NEAR_Z; i < 6; i++, z += 0.82) for (const sx of [-1, 1]) {
+    F.add(roundedBox(0.9, 0.1, 0.66, 0.08), jitter(i % 3 ? C.stone : C.stoneDark, R, 0.05),
+      [sx * 0.5 + (i % 2 ? 0.12 : -0.12), 0.03, z], { rot: [0, (R() - 0.5) * 0.2, 0], mat: M.stone, ao: 0.1 });
   }
-  for (let row = 0; row < 2; row++) for (let x = -11 + row * 1.3; x <= 11; x += 2.4) {
-    if (Math.abs(x) < 1.6) continue;
-    const tz = 15.7 + row * 1.9 + (R() - 0.5) * 0.5, sc = 0.95 + R() * 0.4;
-    addTree(F, x + (R() - 0.5) * 0.7, tz, sc, R, row === 0);
-    blobs.push([x + 0.55 * sc, tz - 0.4 * sc, 1.6 * sc, 1.35 * sc]);
-  }
-  for (const sx of [-1, 1]) for (const z of [-13, -10.5, 10.5, 13]) tree(sx * (10.9 + (R() - 0.5) * 0.5), z, 1.0 + R() * 0.3);
 }
 
 // Soft contact shadows for scenery outside the shadow map: one merged, transparent mesh.
@@ -949,15 +1070,11 @@ function buildTufts(scene, R) {
     }
   };
   const ix = FIELD.hw - 0.02, iz = FIELD.hl - 0.02;
-  edge(-ix, -iz, -ix, iz, 260, 1, 0, 0.16); edge(ix, -iz, ix, iz, 260, -1, 0, 0.16);
-  edge(-ix, -iz, ix, -iz, 160, 0, 1, 0.16); edge(-ix, iz, ix, iz, 160, 0, -1, 0.16);
-  edge(-9.0, 12.45, 9.0, 12.45, 120, 0, 1, 0.25);
-  edge(-6.8, -10.4, 6.8, -10.4, 70, 0, 1, 0.12);
-  for (const sx of [-1, 1]) for (const hs of [-1, 1]) {
-    for (let i = 0; i < 14; i++) {
-      const a = R() * Math.PI * 2;
-      spots.push([sx * 6.55 + Math.cos(a) * 0.3, hs * 9.75 + Math.sin(a) * 0.3, 0.6 + R() * 0.4]);
-    }
+  edge(-ix, -iz, -ix, iz, 300, 1, 0, 0.16); edge(ix, -iz, ix, iz, 300, -1, 0, 0.16);
+  edge(-ix, -iz, ix, -iz, 190, 0, 1, 0.16); edge(-ix, iz, ix, iz, 190, 0, -1, 0.16);
+  for (const sx of [-1, 1]) for (let i = 0; i < 12; i++) {                  // round the net posts
+    const a = R() * Math.PI * 2;
+    spots.push([sx * POST_X + Math.cos(a) * 0.37, Math.sin(a) * 0.37, 0.5 + R() * 0.4]);
   }
   const mat = patch(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.85 }), { instSway: true });
   const mesh = new THREE.InstancedMesh(geo, mat, spots.length);
@@ -971,65 +1088,43 @@ function buildTufts(scene, R) {
   scene.add(mesh);
 }
 
-// ---------------------------------------------------------------- crowd (bodies, heads, arms)
-function buildCrowd(seats, scene) {
-  const R = rng(99);
-  const kept = seats.filter((s) => s.axis === 'z' || R() > 0.1);
-  const n = kept.length;
-  const mat = patch(new THREE.MeshStandardMaterial({ roughness: 0.6 }));
-  const bodies = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.19, 0.2, 3, 10), mat, n);
-  const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.155, 9, 6), mat, n);
-  const arms = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.055, 0.2, 2, 6), mat, n * 2);
-  bodies.receiveShadow = heads.receiveShadow = true;   // no casting: VSM would draw them twice
+// ---------------------------------------------------------------- crowd (one instanced mesh per stand)
+function fanGeometry() {
+  const B = new Batch();
+  const parts = [new THREE.CapsuleGeometry(0.19, 0.2, 2, 8), new THREE.SphereGeometry(0.155, 8, 6),
+    new THREE.CapsuleGeometry(0.055, 0.2, 1, 5), new THREE.CapsuleGeometry(0.055, 0.2, 1, 5)];
+  parts.forEach((g, i) => B.add(g, 0xffffff, [0, 0, 0], { mat: i, ao: 0 }));
+  const geo = B.build();
+  geo.setAttribute('aPart', geo.attributes.aMat);
+  for (const k of ['aMat', 'aSway', 'aWave', 'color']) geo.deleteAttribute(k);
+  return geo;
+}
+function buildCrowd(groups, scene) {
+  const R = rng(99), base = fanGeometry();
+  const mat = patch(new THREE.MeshStandardMaterial({ roughness: 0.6 }), { fans: true });
   const skins = [0xf3cba4, 0xe2a877, 0xc27f4f, 0x8a5634, 0xfbd6b8];
   const shirtsP = [BLUE, C.blueLight, BLUE, 0xf2f2f2, C.yellow, C.blueDark];
   const shirtsR = [CORAL, C.coralLight, CORAL, 0xf2f2f2, C.yellow, C.coralDark];
-  const col = new THREE.Color();
-  const people = kept.map((s, i) => {
-    const sh = s.team === 'player' ? shirtsP : shirtsR;
-    const shirt = sh[Math.floor(R() * sh.length)];
-    const skin = skins[Math.floor(R() * skins.length)];
-    bodies.setColorAt(i, col.setHex(shirt));
-    heads.setColorAt(i, col.setHex(skin));
-    arms.setColorAt(2 * i, col.setHex(R() < 0.6 ? skin : shirt));
-    arms.setColorAt(2 * i + 1, col.setHex(R() < 0.6 ? skin : shirt));
-    return { ...s, x: s.x + (R() - 0.5) * 0.08, z: s.z + (R() - 0.5) * 0.12, ph: R() * 6.28, sp: 2.6 + R() * 2.6, amp: 0.025 + R() * 0.04, sc: 0.9 + R() * 0.16, fan: R() < 0.18 };
-  });
-  for (const im of [bodies, heads, arms]) im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  scene.add(bodies, heads, arms);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(), e = new THREE.Euler();
-  function update(t) {
-    for (let i = 0; i < n; i++) {
-      const a = people[i];
-      const wave = a.axis === 'z' ? 0 : Math.max(0, Math.sin(t * 0.9 - a.z * 0.45 + (a.x > 0 ? 0 : 2))) ** 6;
-      const bob = Math.abs(Math.sin(t * a.sp + a.ph)) * a.amp + wave * 0.26;
-      const squash = 1 + Math.sin(t * a.sp * 2 + a.ph) * 0.035;
-      const s = a.sc;
-      p.set(a.x, a.y + 0.29 * s + bob, a.z); sc.set(s, s * squash, s); q.identity();
-      m.compose(p, q, sc); bodies.setMatrixAt(i, m);
-      p.y = a.y + 0.66 * s * squash + bob; sc.setScalar(s);
-      m.compose(p, q, sc); heads.setMatrixAt(i, m);
-      // Arms: hang at the sides, rise overhead on the wave (and for the keen fans).
-      const lift = Math.min(1, wave * 1.4 + (a.fan ? 0.55 + 0.45 * Math.sin(t * 3 + a.ph) : 0.08));
-      const th = 0.25 + lift * 2.6, shY = a.y + 0.48 * s * squash + bob;
-      for (const side of [-1, 1]) {
-        const off = 0.2 * s, hl = 0.15 * s;
-        const dy = -Math.cos(th) * hl, dl = side * Math.sin(th) * hl;
-        if (a.axis === 'x') {
-          p.set(a.x, shY + dy, a.z + side * off + dl);
-          q.setFromEuler(e.set(side * (Math.PI - th), 0, 0));
-        } else {
-          p.set(a.x + side * off + dl, shY + dy, a.z);
-          q.setFromEuler(e.set(0, 0, -side * (Math.PI - th)));
-        }
-        sc.setScalar(s);
-        m.compose(p, q, sc); arms.setMatrixAt(2 * i + (side > 0 ? 1 : 0), m);
-      }
+  const pick = (a) => new THREE.Color(a[Math.floor(R() * a.length)]);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+  return groups.map((seats) => {
+    const n = seats.length, geo = base.clone();
+    const mesh = new THREE.InstancedMesh(geo, mat, n);
+    const move = [], wave = [], shirt = [], skin = [], sleeve = [];
+    seats.forEach((s, i) => {
+      const a = pick(s.team === 'player' ? shirtsP : shirtsR), b = pick(skins), c = R() < 0.6 ? b : a, k = 0.9 + R() * 0.16;
+      move.push(R() * 6.28, 2.6 + R() * 2.6, 0.025 + R() * 0.04, R() < 0.18 ? 1 : 0);
+      wave.push(s.wave ?? 0, s.wave === null ? 0 : 1);
+      shirt.push(a.r, a.g, a.b); skin.push(b.r, b.g, b.b); sleeve.push(c.r, c.g, c.b);
+      m.compose(new THREE.Vector3(s.x + (R() - 0.5) * 0.08, s.y, s.z + (R() - 0.5) * 0.08), q.setFromAxisAngle(up, s.yaw), new THREE.Vector3(k, k, k));
+      mesh.setMatrixAt(i, m);
+    });
+    for (const [name, data, size] of [['iMove', move, 4], ['iWave', wave, 2], ['iShirt', shirt, 3], ['iSkin', skin, 3], ['iSleeve', sleeve, 3]]) {
+      geo.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(data), size));
     }
-    bodies.instanceMatrix.needsUpdate = heads.instanceMatrix.needsUpdate = arms.instanceMatrix.needsUpdate = true;
-  }
-  update(0);
-  return update;
+    scene.add(mesh);
+    return mesh;
+  });
 }
 
 // ---------------------------------------------------------------- cloth (flags + banners, one mesh)
@@ -1062,10 +1157,10 @@ function buildFliers(scene) {
     0, 0, -0.04, 0, 0, 0.04, -0.08, 0, 0.05, 0, 0, -0.04, -0.08, 0, 0.05, -0.09, 0, -0.06], 3));
   shape.computeVertexNormals();
   const items = [];
-  const homes = [[-4.4, 14.2], [4.4, 14.2], [-6.6, 11.9], [6.6, 11.9], [8.6, 10.6], [-8.8, -10.2], [8.9, -10.5], [-2.2, 11.9]];
+  const homes = [[-4.4, 17.9], [4.4, 17.9], [-2.2, 15.6], [2.2, 15.6], [-5.9, -8.5], [5.9, -11.2], [-5.8, 4.5], [5.7, 8.2]];
   const bcol = [0xffd24a, 0xffffff, 0xff8fc8, 0x8fd0ff, 0xffa24a];
   for (const [x, z] of homes) items.push({ kind: 'b', x, z, ph: R() * 6.28, r: 0.4 + R() * 0.5, c: bcol[Math.floor(R() * bcol.length)] });
-  for (let i = 0; i < 7; i++) items.push({ kind: 'l', z: (i % 2 ? 1 : -1) * (9.5 + R() * 0.9), off: R() * 20, ph: R() * 6.28, sp: 0.35 + R() * 0.3, c: [0xd98c3a, 0xe8b04a, 0xb8663a][i % 3] });
+  for (let i = 0; i < 7; i++) items.push({ kind: 'l', z: (i % 2 ? 1 : -1) * (KZ - 0.9 + R() * 1.8), off: R() * 20, ph: R() * 6.28, sp: 0.35 + R() * 0.3, c: [0xd98c3a, 0xe8b04a, 0xb8663a][i % 3] });
   const mat = patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.7 }), { cloud: false });
   const mesh = new THREE.InstancedMesh(shape, mat, items.length);
   const col = new THREE.Color();
@@ -1095,17 +1190,31 @@ function buildFliers(scene) {
 }
 
 // ---------------------------------------------------------------- main
+// Fits the shadow camera tightly round the playing area (court, free zone, kerb), so all of the
+// map's resolution lands where the characters are.
+function fitShadow(sun) {
+  const cam = sun.shadow.camera, v = new THREE.Vector3(), box = new THREE.Box3();
+  const view = new THREE.Matrix4().lookAt(sun.position, sun.target.position, cam.up).setPosition(sun.position).invert();
+  for (const x of [-KX - 0.45, KX + 0.45]) for (const z of [-KZ - 0.45, KZ + 0.45]) for (const y of [0, 2.2]) {
+    box.expandByPoint(v.set(x, y, z).applyMatrix4(view));
+  }
+  cam.left = box.min.x; cam.right = box.max.x; cam.bottom = box.min.y; cam.top = box.max.y;
+  cam.near = Math.max(0.5, -box.max.z - 14); cam.far = -box.min.z + 1;    // room above for high balls
+}
+
 export function createArena(renderer) {
   // Pixel ratio is set by the caller (main.js / the preview).
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.VSMShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const R = rng(42);
+  const quarters = [];
 
   U.uDetail.value = tex(detailCanvas(), aniso, { srgb: false, repeat: [1, 1] });
+  U.uTurf.value = tex(turfCanvas(), aniso, { srgb: false, repeat: [1, 1] });
   U.uCloud.value = tex(cloudCanvas(), 1, { srgb: false, repeat: [1, 1] });
 
   const scene = new THREE.Scene();
@@ -1125,14 +1234,12 @@ export function createArena(renderer) {
   // environment, a little hemisphere bounce, warm rim from behind.
   scene.add(new THREE.HemisphereLight(0xbcd4ff, 0x7d9a4c, 0.35));
   const sun = new THREE.DirectionalLight(0xffd9a6, 3.3);
-  sun.position.set(-12, 17, 8);
+  sun.position.set(SUN.x, SUN.y, SUN.z);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  const sc = sun.shadow.camera;
-  sc.left = -15; sc.right = 15; sc.top = 17; sc.bottom = -17; sc.near = 2; sc.far = 60;
-  sun.shadow.bias = -0.0006;
-  sun.shadow.radius = 9;
-  sun.shadow.blurSamples = 12;
+  fitShadow(sun);
+  sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.02;
+  sun.shadow.radius = 3;
   scene.add(sun, sun.target);
   const rim = new THREE.DirectionalLight(0xffb070, 0.9);
   rim.position.set(7, 6, -14);
@@ -1143,36 +1250,38 @@ export function createArena(renderer) {
   const meadowSize = 160;
   const meadowN = grassN.clone(); meadowN.repeat.set(meadowSize / 2.2, meadowSize / 2.2);
   const meadow = new THREE.Mesh(new THREE.PlaneGeometry(meadowSize, meadowSize),
-    patch(new THREE.MeshStandardMaterial({ map: tex(meadowCanvas(meadowSize), aniso), normalMap: meadowN, normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.95 })));
+    patch(new THREE.MeshStandardMaterial({ map: tex(meadowCanvas(meadowSize), aniso), normalMap: meadowN, normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.95 }), { turf: 0.6 }));
   meadow.rotation.x = -Math.PI / 2;
-  meadow.receiveShadow = true;
   const apron = new THREE.Mesh(new THREE.PlaneGeometry(2 * APRON.hw, 2 * APRON.hl),
     patch(new THREE.MeshStandardMaterial({ map: tex(apronCanvas(), aniso), roughness: 0.88 })));
   apron.rotation.x = -Math.PI / 2; apron.position.y = 0.006;
   apron.receiveShadow = true;
   const field = new THREE.Mesh(new THREE.PlaneGeometry(2 * FIELD.hw, 2 * FIELD.hl),
-    patch(new THREE.MeshStandardMaterial({ map: tex(courtCanvas(), aniso), normalMap: grassN, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.9 })));
+    patch(new THREE.MeshStandardMaterial({ map: tex(courtCanvas(), aniso), normalMap: grassN, normalScale: new THREE.Vector2(0.55, 0.55), roughness: 0.86 }), { turf: 0.66 }));
   field.rotation.x = -Math.PI / 2; field.position.y = 0.012;
   field.receiveShadow = true;
   scene.add(meadow, apron, field);
 
   // Static scenery, merged.
-  const B = new Batch(), F = new Batch(), seats = [], cloth = [], blobs = [];
+  const B = new Batch(), F = new Batch(), farSeats = [], benchSeats = [], cloth = [], blobs = [];
+  for (const sx of [-1, 1]) for (const hs of [-1, 1]) quarters.push({ sx, hs, B: new Batch(), seats: [], meshes: [] });
   buildKerb(B, R);
   buildNet(B, scene, aniso);
-  buildStands(B, seats, R);
-  buildRivalPavilion(B, cloth, scene, aniso);
-  buildPlayerTerrace(B, F, seats, cloth, R);
-  buildGrounds(B, F, blobs, R);
+  buildStands(quarters, R);
+  buildFarStand(F, farSeats, R);
+  buildRivalPavilion(F, cloth, scene, aniso);
+  buildPlayerTerrace(F, benchSeats, R);
+  buildGrounds(F, blobs, R);
   const staticMat = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0 }), { detail: true, sway: true });
-  const near = new THREE.Mesh(B.build(), staticMat);          // inside the shadow box: casts + receives
+  const near = new THREE.Mesh(B.build(), staticMat);          // inside the shadow box
   near.castShadow = near.receiveShadow = true;
-  const far = new THREE.Mesh(F.build(), staticMat);           // outside: neither (VSM would draw receivers too)
-  scene.add(near, far, buildBlobShadows(blobs));
+  scene.add(near, new THREE.Mesh(F.build(), staticMat), buildBlobShadows(blobs));
+  for (const qd of quarters) qd.meshes.push(new THREE.Mesh(qd.B.build(), staticMat));
   buildTufts(scene, R);
   buildCloth(cloth, scene);
-
-  const updateCrowd = buildCrowd(seats, scene);
+  const crowd = buildCrowd([[...farSeats, ...benchSeats], ...quarters.map((qd) => qd.seats)], scene);
+  crowd[0].frustumCulled = false;
+  quarters.forEach((qd, i) => { qd.meshes.push(crowd[i + 1]); scene.add(...qd.meshes); });
   const updateFliers = buildFliers(scene);
 
   // Vignette + warm light leak, parented to the camera (main.js owns the render call, so no post pass).
@@ -1185,11 +1294,12 @@ export function createArena(renderer) {
 
   // ---- camera fit
   const target = new THREE.Vector3(0, 0, 0);
-  const dir = new THREE.Vector3(0, Math.sin(ELEVATION), Math.cos(ELEVATION));
-  const kx = FIELD.hw + KERB_W, kz = FIELD.hl + KERB_W;
+  const dir = new THREE.Vector3();
+  // What must be on screen: the court lines with a little air, and a 2 m server at each end.
   const fitPts = [];
-  for (const x of [-kx, kx]) for (const z of [-kz, kz]) for (const y of [0, KERB_TOP]) fitPts.push(new THREE.Vector3(x, y, z));
-  for (const x of [-KX, KX]) fitPts.push(new THREE.Vector3(x, COURT.netTop + 0.5, 0));
+  for (const x of [-4.75, 4.75]) for (const z of [-9.4, 9.4]) fitPts.push(new THREE.Vector3(x, 0, z));
+  for (const x of [-3.6, 3.6]) for (const z of [-SERVE_Z - 0.3, SERVE_Z + 0.35]) for (const y of [0, 2.05]) fitPts.push(new THREE.Vector3(x, y, z));
+  for (const x of [-POST_X - 0.1, POST_X + 0.1]) fitPts.push(new THREE.Vector3(x, COURT.netTop + 0.1, 0));
   const basePos = new THREE.Vector3(), v = new THREE.Vector3(), v2 = new THREE.Vector3();
   const place = (d) => { camera.position.copy(target).addScaledVector(dir, d); camera.lookAt(target); camera.updateMatrixWorld(true); };
   const measure = () => {
@@ -1208,19 +1318,39 @@ export function createArena(renderer) {
     camera.clearViewOffset();
     camera.updateProjectionMatrix();
     const availW = w - 8, availH = Math.max(60, h - top - bottom - 8);
-    let lo = 4, hi = 400;
-    for (let i = 0; i < 40; i++) {
-      const mid = (lo + hi) / 2;
-      place(mid);
-      const b = measure();
-      if ((b.x1 - b.x0) * w / 2 <= availW && (b.y1 - b.y0) * h / 2 <= availH) hi = mid; else lo = mid;
-    }
-    place(hi);
+    const fitAt = (deg) => {
+      dir.set(0, Math.sin(THREE.MathUtils.degToRad(deg)), Math.cos(THREE.MathUtils.degToRad(deg)));
+      let lo = 4, hi = 400;
+      for (let i = 0; i < 32; i++) {
+        const mid = (lo + hi) / 2;
+        place(mid);
+        const b = measure();
+        if ((b.x1 - b.x0) * w / 2 <= availW && (b.y1 - b.y0) * h / 2 <= availH) hi = mid; else lo = mid;
+      }
+      place(hi);
+      return hi;
+    };
+    // A low camera makes players tall on screen. When the width is what limits the zoom there is
+    // height to spare, so tilt up for free until the height binds too.
+    let deg = ELEV_MIN;
+    const d0 = fitAt(deg);
+    while (deg < ELEV_MAX && fitAt(deg + 1) <= d0 * 1.004) deg++;
+    fitAt(deg);
     const b = measure();
     const pyC = (1 - (b.y0 + b.y1) / 2) * h / 2;
     const want = top + (h - top - bottom) / 2;
     camera.setViewOffset(w, h, 0, pyC - want, w, h);
     basePos.copy(camera.position);
+    camera.updateMatrixWorld(true);
+    // Skip side stands that are entirely outside the view.
+    for (const qd of quarters) {
+      let seen = false;
+      for (let z = 0; z <= KZ && !seen; z += 1) for (const [x, y] of [[STAND_X, 0], [STAND_X, 1.2], [STAND_X + 2.8, 2.6]]) {
+        v.set(qd.sx * x, y, qd.hs * z).project(camera);
+        if (Math.abs(v.x) < 1.03 && Math.abs(v.y) < 1.03) { seen = true; break; }
+      }
+      for (const mesh of qd.meshes) mesh.visible = seen;
+    }
     // Stretch the vignette quad over the (offset) frustum, just past the near plane.
     const dz = -1.2;
     v.set(-1, -1, 0.5).applyMatrix4(camera.projectionMatrixInverse); v.multiplyScalar(dz / v.z);
@@ -1234,7 +1364,6 @@ export function createArena(renderer) {
 
   function update(dt, t) {
     U.uTime.value = t;
-    updateCrowd(t);
     updateFliers(t);
     if (shakeAmt > 0) {
       shakeAmt = Math.max(0, shakeAmt - dt / 0.4);

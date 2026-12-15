@@ -6,7 +6,12 @@ import numpy as np
 from mathutils import Vector, Quaternion, Matrix
 
 EXPECT_BONES = 22
-EXPECT_CLIPS = {'idle', 'run', 'hit', 'cheer', 'sad'}
+EXPECT_CLIPS = {'idle', 'run', 'hit', 'cheer', 'sad', 'ready', 'dig', 'set', 'spike', 'serve', 'serveHold', 'block', 'dive'}
+VOLLEY = {  # clip -> frames, view yaw
+    'ready': ([0, 9, 18, 27], 60), 'serveHold': ([0, 12, 24, 36], 40),
+    'dig': ([0, 2, 4, 6, 8, 11, 15, 20], 65), 'set': ([0, 2, 4, 6, 8, 11, 15, 20], 65),
+    'spike': ([0, 4, 7, 10, 11, 12, 14, 16, 21, 26], 65), 'serve': ([0, 3, 6, 8, 10, 12, 14, 16, 20, 26], 65),
+    'block': ([0, 4, 7, 10, 12, 15, 18, 22, 26], 65), 'dive': ([0, 2, 4, 6, 8, 10, 12, 16, 21, 25, 30], 65)}
 TW, TH = 340, 440
 
 
@@ -200,10 +205,39 @@ def main():
             tiles.append(render(sc, tmp))
         sheet(tiles, len(frames), a.out + '_beats_%s.png' % nm)
 
+    # 4b. volleyball clips: one strip per clip, the contact frames from front and 3/4 front, and numbers
+    def measure():
+        dg = bpy.context.evaluated_depsgraph_get(); ev = body.evaluated_get(dg); me = ev.to_mesh()
+        a = np.empty(len(me.vertices) * 3); me.vertices.foreach_get('co', a); a = a.reshape(-1, 3)
+        M = np.array(body.matrix_world); z = (a @ M[:3, :3].T + M[:3, 3])[:, 2]; ev.to_mesh_clear()
+        hz = [0.5 * ((arm.matrix_world @ arm.pose.bones[n].head).z + (arm.matrix_world @ arm.pose.bones[n].tail).z) for n in ('LeftHand', 'RightHand')]
+        return float(z.min()), hz
+    nums = {}; contact = []
+    for nm, (frames, yaw) in VOLLEY.items():
+        act = acts.get(nm)
+        if not act: continue
+        clear_anim(arm); set_action(arm, act); tiles = []
+        n = int(round(act.frame_range[1])); fc = int(round(0.4 * n)); low = 9
+        for f in range(n + 1):
+            sc.frame_set(f); m = measure(); low = min(low, m[0])
+            if f == fc: hz = m[1]
+        nums[nm] = dict(frames=n, lowest=round(low * 2 / H, 3), hands_at_40=[round(v * 2 / H, 2) for v in hz])
+        for f in frames:
+            sc.frame_set(f); aim(cam, yaw, 8, H * 1.5, center_z=H * 0.68); label(lbl, cam, '%s f%d' % (nm, f)); tiles.append(render(sc, tmp))
+        sheet(tiles, min(6, len(frames)), a.out + '_beats_%s.png' % nm)
+        sc.frame_set(fc)
+        for y, e in ((0, 4), (200, 10)):
+            aim(cam, y, e, H * 1.5, center_z=H * 0.68); label(lbl, cam, '%s f%d' % (nm, fc)); contact.append(render(sc, tmp))
+    if contact: sheet(contact, 8, a.out + '_contact.png')
+    info['volley'] = nums
+    with open(a.out + '_check.json', 'w') as fh: json.dump(info, fh, indent=1)
+    print('[check] {volley at 2.0 tall} ' + json.dumps(nums), flush=True)
+
     # 5. game camera: ~62 deg from above, perspective, small (as on a phone) then upscaled 3x nearest
     sc.render.resolution_x = 110; sc.render.resolution_y = 110
     tiles = []
-    for nm, fr in (('idle', 0), ('run', 4), ('hit', 7), ('cheer', 13), ('sad', 30)):
+    for nm, fr in (('idle', 0), ('run', 4), ('hit', 7), ('cheer', 13), ('sad', 30),
+                   ('ready', 0), ('dig', 8), ('set', 8), ('spike', 12), ('serve', 12), ('block', 12), ('dive', 12)):
         act = acts.get(nm)
         if not act: continue
         clear_anim(arm); set_action(arm, act); sc.frame_set(fr)
@@ -211,7 +245,7 @@ def main():
         t = render(sc, tmp)
         tiles.append(np.repeat(np.repeat(t, 3, 0), 3, 1))
     sc.render.resolution_x = TW; sc.render.resolution_y = TH
-    if tiles: sheet(tiles, len(tiles), a.out + '_gamecam.png')
+    if tiles: sheet(tiles, 6, a.out + '_gamecam.png')
     print('[check] sheets written to ' + a.out + '_*.png', flush=True)
 
 

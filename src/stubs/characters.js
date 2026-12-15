@@ -3,29 +3,26 @@
 import * as THREE from '../../vendor/three.module.js';
 
 export const KINDS = [
-  { id: 'ember',   name: 'Ember',   power: 'Fireball',   accent: 0xff7a1a, speed: 3.4, reach: 0.65, cd: 1, scale: 1.0,
-    desc: 'A fast, flat shot. Only someone close can stop it.' },
-  { id: 'glace',   name: 'Glace',   power: 'Ice Ball',   accent: 0x7fd8ff, speed: 2.9, reach: 0.65, cd: 1, scale: 1.0,
-    desc: 'A slow lob. Whoever returns it is frozen for 3 turns.' },
-  { id: 'mirage',  name: 'Mirage',  power: 'Split',      accent: 0xb57bff, speed: 3.1, reach: 0.65, cd: 1, scale: 1.0,
-    desc: 'Two balls fly over. Only one is real.' },
-  { id: 'boulder', name: 'Boulder', power: 'Quake Slam', accent: 0x9aa3ad, speed: 2.3, reach: 1.15, cd: 2, scale: 1.28,
-    desc: 'The shockwave shoves rivals away from the landing spot.' },
-  { id: 'wisp',    name: 'Wisp',    power: 'Vanish',     accent: 0x5ff0c8, speed: 3.8, reach: 0.65, cd: 1, scale: 1.0,
-    desc: 'The ball disappears in flight and shows up late.' },
+  { id: 'ember',   name: 'Ember',   power: 'Fireball',    accent: 0xff7a1a, speed: 3.4, reach: 0.65, scale: 1.0,  desc: 'Fast and flat.' },
+  { id: 'glace',   name: 'Glace',   power: 'Ice Ball',    accent: 0x7fd8ff, speed: 2.9, reach: 0.65, scale: 1.0,  desc: 'Freezes whoever receives it.' },
+  { id: 'mirage',  name: 'Mirage',  power: 'Split',       accent: 0xb57bff, speed: 3.1, reach: 0.65, scale: 1.0,  desc: 'Two balls, one is fake.' },
+  { id: 'boulder', name: 'Boulder', power: 'Quake Slam',  accent: 0x9aa3ad, speed: 2.3, reach: 1.15, scale: 1.2, desc: 'Shoves rivals away.' },
+  { id: 'wisp',    name: 'Wisp',    power: 'Vanish',      accent: 0x5ff0c8, speed: 3.8, reach: 0.65, scale: 1.0,  desc: 'The ball disappears.' },
+  { id: 'milo',    name: 'Milo',    power: 'Clean Spike', accent: 0xffc93c, speed: 3.2, reach: 0.7,  scale: 1.0,  desc: 'Strong and straight.' },
 ];
+export const MODEL_OPTIONS = { urls: {} };
 
 const TEAM = { player: 0x3b82f6, rival: 0xff5a5f };
-const RING = { ready: 0x4ade80, blocked: 0xef4444, rest: 0x9ca3af, chosen: 0xffd23f };
 const GREY = new THREE.Color(0x9ca3af);
 const ICE = new THREE.Color(0xbfeaff);
+const SIZE = 2 / 1.65; // the primitives are 1.65 tall, the contract asks for 2.0
 const kindOf = (id) => KINDS.find((k) => k.id === id) || KINDS[0];
 
 export function createCharacter(kindId, team) {
   const kind = kindOf(kindId);
   const group = new THREE.Group();
   const rig = new THREE.Group();
-  rig.scale.setScalar(kind.scale);
+  rig.scale.setScalar(kind.scale * SIZE);
   group.add(rig);
 
   const teamCol = new THREE.Color(TEAM[team] ?? TEAM.player);
@@ -59,16 +56,14 @@ export function createCharacter(kindId, team) {
     new THREE.MeshStandardMaterial({ color: 0xbfeaff, transparent: true, opacity: 0.45, roughness: 0.1 }));
   ice.position.y = 0.8; ice.visible = false; rig.add(ice);
 
-  const ringMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.72, 40), ringMat);
-  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.14; ring.visible = false; ring.renderOrder = 2;
-  group.add(ring);
+  const badge = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.36, 4), new THREE.MeshBasicMaterial({ color: 0xffd23f }));
+  badge.rotation.x = Math.PI; badge.visible = false; group.add(badge);
 
   const hitMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 2.2, 12),
     new THREE.MeshBasicMaterial({ visible: false }));
   hitMesh.position.y = 1.1; group.add(hitMesh);
 
-  let ringState = 'none', mode = 'idle', modeT = 0, dim = 0, frozen = false;
+  let mode = 'idle', modeT = 0, modeD = 0.4, dim = 0, frozen = false;
 
   function applyColors() {
     const d = frozen ? 0 : dim * 0.7;
@@ -79,14 +74,9 @@ export function createCharacter(kindId, team) {
 
   return {
     kind, group, hitMesh,
-    setRing(state) {
-      ringState = state;
-      ring.visible = state !== 'none' && !!RING[state];
-      if (ring.visible) ringMat.color.setHex(RING[state]);
-    },
-    setMode(m) {
-      if (m === mode) return;
-      mode = m; modeT = 0;
+    setBadge(v) { badge.visible = !!v; },
+    setMode(m, dur = 0) {
+      mode = m; modeT = 0; modeD = dur || 0.4;
       frozen = m === 'frozen'; ice.visible = frozen; applyColors();
     },
     setDim(v) { dim = Math.max(0, Math.min(1, v)); applyColors(); },
@@ -95,21 +85,19 @@ export function createCharacter(kindId, team) {
       let y = 0, lean = 0, armA = 0, headTilt = 0, squash = 1;
       if (mode === 'idle') { y = Math.abs(Math.sin(t * 2.2)) * 0.03; armA = 0.15; }
       else if (mode === 'run') { y = Math.abs(Math.sin(t * 14)) * 0.12; lean = 0.25; armA = Math.sin(t * 14) * 0.9; }
-      else if (mode === 'hit') {
-        const p = Math.min(1, modeT / 0.4);
-        y = Math.sin(p * Math.PI) * 0.6; armA = -2.6 + p * 3.2;
-        if (modeT >= 0.4) { mode = 'idle'; modeT = 0; }
+      else if (mode === 'ready') { y = Math.abs(Math.sin(t * 5)) * 0.04; armA = -0.6; squash = 0.94; }
+      else if (mode === 'serveHold') armA = -1.2;
+      else if (['dig', 'set', 'spike', 'serve', 'block', 'dive'].includes(mode)) {
+        const p = Math.min(1, modeT / modeD), k = p < 0.4 ? p / 0.4 : 1 - (p - 0.4) / 0.6; // peak at 40 %
+        armA = (mode === 'dig' ? -1.1 : -2.9) * k; lean = mode === 'dive' ? 1.3 * k : 0; squash = mode === 'dig' ? 1 - 0.15 * k : 1;
       } else if (mode === 'cheer') { y = Math.abs(Math.sin(t * 9)) * 0.35; armA = -2.8 + Math.sin(t * 18) * 0.3; }
       else if (mode === 'sad') { headTilt = 0.5; squash = 0.92; armA = 0.05; }
       rig.position.y = y;
       rig.rotation.x = lean;
-      rig.scale.set(kind.scale, kind.scale * squash, kind.scale);
+      rig.scale.set(kind.scale * SIZE, kind.scale * SIZE * squash, kind.scale * SIZE);
       head.rotation.x = headTilt;
       arms[0].rotation.x = armA; arms[1].rotation.x = mode === 'run' ? -armA : armA;
-      if (ring.visible) {
-        const p = ringState === 'chosen' || ringState === 'ready' ? 1 + Math.sin(t * 8) * 0.06 : 1;
-        ring.scale.setScalar(p * (kind.scale > 1 ? 1.15 : 1));
-      }
+      badge.position.y = 2.5 * kind.scale + Math.sin(t * 6) * 0.08;
     },
   };
 }
@@ -142,6 +130,10 @@ const BALL_STYLE = {
   twin: { color: 0xd9b8ff, emissive: 0x8a4dff },
   heavy: { color: 0x6b7280, emissive: 0x111111 },
   ghost: { color: 0xb8fff0, emissive: 0x2fd6aa },
+  clean: { color: 0xffe08a, emissive: 0xffa800 },
+  steam: { color: 0xffffff, emissive: 0xff9a6a },
+  meteor: { color: 0x5b3a2e, emissive: 0xff4a00 },
+  phantom: { color: 0xd0c0ff, emissive: 0x4fe0c0 },
 };
 
 export function createBall() {
@@ -152,6 +144,7 @@ export function createBall() {
   const stripe = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.03, 6, 24),
     new THREE.MeshStandardMaterial({ color: 0x1f2937, transparent: true }));
   mesh.add(stripe);
+  let sq = 0;
   const api = {
     group,
     setStyle(style) {
@@ -159,13 +152,18 @@ export function createBall() {
       mat.color.setHex(s.color); mat.emissive.setHex(s.emissive); mat.emissiveIntensity = 0.6;
     },
     setOpacity(a) { mat.opacity = a; stripe.material.opacity = a; mesh.visible = a > 0.01; },
-    update(dt) { mesh.rotation.x += dt * 9; mesh.rotation.z += dt * 4; },
+    squash(a) { sq = a; },
+    update(dt, t, vel) {
+      const v = vel ? Math.hypot(vel.x, vel.z) : 3;
+      mesh.rotation.x += dt * v * 2; mesh.rotation.z += dt * v; sq *= Math.exp(-dt * 12);
+      group.scale.set(1 + sq * 0.4, 1 - sq * 0.4, 1 + sq * 0.4);
+    },
   };
   api.setStyle('plain');
   return api;
 }
 
-const FX_COLOR = { plain: 0xffffff, fire: 0xff7a1a, ice: 0x9fe4ff, twin: 0xc49bff, heavy: 0x9aa3ad, ghost: 0x7ff5d6 };
+const FX_COLOR = { plain: 0xffffff, fire: 0xff7a1a, ice: 0x9fe4ff, twin: 0xc49bff, heavy: 0x9aa3ad, ghost: 0x7ff5d6, clean: 0xffd76a, steam: 0xffe6dc, meteor: 0xff5a1a, phantom: 0xa7b8ff };
 
 export function createFx(scene) {
   const parts = [];
@@ -190,14 +188,15 @@ export function createFx(scene) {
       new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide }));
     m.rotation.x = -Math.PI / 2; scene.add(m); return m;
   }
-  const blob = (() => {
+  const glow = (rgb) => {
     const c = document.createElement('canvas'); c.width = c.height = 64;
     const g = c.getContext('2d');
     const gr = g.createRadialGradient(32, 32, 2, 32, 32, 32);
-    gr.addColorStop(0, 'rgba(0,0,0,0.55)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    gr.addColorStop(0, 'rgba(' + rgb + ')'); gr.addColorStop(1, 'rgba(' + rgb.replace(/[^,]+$/, '0') + ')');
     g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
     return new THREE.CanvasTexture(c);
-  })();
+  };
+  const blob = glow('0,0,0,0.55'), soft = glow('255,255,255,0.95');
 
   return {
     burst(pos, color, count = 12) {
@@ -215,22 +214,11 @@ export function createFx(scene) {
       m.material.color.setHex(color);
       rings.push({ m, t: 0, r: radius });
     },
-    createMarker() {
-      const group = new THREE.Group();
-      const outline = new THREE.Mesh(new THREE.RingGeometry(0.46, 0.56, 40),
-        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.95, depthWrite: false }));
-      const fill = new THREE.Mesh(new THREE.CircleGeometry(0.46, 40),
-        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.45, depthWrite: false }));
-      for (const m of [outline, fill]) { m.rotation.x = -Math.PI / 2; m.position.y = 0.13; m.renderOrder = 1; group.add(m); }
-      scene.add(group);
-      return {
-        group,
-        set(progress, color) {
-          outline.material.color.setHex(color); fill.material.color.setHex(color);
-          fill.scale.setScalar(Math.max(0.01, Math.min(1, progress)));
-        },
-        setVisible(vis) { group.visible = vis; },
-      };
+    dust(pos) { for (let i = 0; i < 6; i++) { v.set(Math.random() - 0.5, 0.35, Math.random() - 0.5).multiplyScalar(2); spawn(pos, 0xf3e3c3, v, 0.4, 0.09); } },
+    createLanding() {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.7), new THREE.MeshBasicMaterial({ map: soft, transparent: true, depthWrite: false }));
+      m.rotation.x = -Math.PI / 2; m.position.y = 0.13; const group = new THREE.Group(); group.add(m); scene.add(group);
+      return { group, set(p, color) { m.material.color.setHex(color); m.material.opacity = 0.35 + 0.6 * p; m.scale.setScalar(1.15 - 0.45 * p); }, setVisible(vis) { group.visible = vis; } };
     },
     createShadow() {
       const group = new THREE.Group();

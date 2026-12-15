@@ -2,7 +2,7 @@
 // can run before src/arena.js exists. Loaded by main.js when the URL has ?stub=1.
 import * as THREE from '../../vendor/three.module.js';
 
-export const COURT = { halfW: 4.5, halfL: 8, netTop: 2.0 };
+export const COURT = { halfW: 4.5, halfL: 9, netTop: 2.4, attackZ: 3 };
 
 const ELEV = THREE.MathUtils.degToRad(62);
 
@@ -24,7 +24,7 @@ export function createArena(renderer) {
   sun.position.set(6, 14, 8);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
-  Object.assign(sun.shadow.camera, { left: -11, right: 11, top: 11, bottom: -11, near: 1, far: 40 });
+  Object.assign(sun.shadow.camera, { left: -11, right: 11, top: 13, bottom: -13, near: 1, far: 40 });
   sun.shadow.bias = -0.0005;
   scene.add(sun);
 
@@ -36,11 +36,11 @@ export function createArena(renderer) {
   scene.add(ground);
 
   // kerb, court halves, lines
-  const kerb = new THREE.Mesh(new THREE.BoxGeometry(10.6, 0.12, 17.6), mat(0xe9e2d4));
+  const kerb = new THREE.Mesh(new THREE.BoxGeometry(10.6, 0.12, 24.6), mat(0xe9e2d4));
   kerb.position.y = 0.04; kerb.receiveShadow = true; scene.add(kerb);
   for (const s of [1, -1]) {
-    const half = new THREE.Mesh(new THREE.PlaneGeometry(9, 8), mat(s > 0 ? 0xf6c27a : 0xf3b46e));
-    half.rotation.x = -Math.PI / 2; half.position.set(0, 0.105, s * 4); half.receiveShadow = true;
+    const half = new THREE.Mesh(new THREE.PlaneGeometry(9, 9), mat(s > 0 ? 0xf6c27a : 0xf3b46e));
+    half.rotation.x = -Math.PI / 2; half.position.set(0, 0.105, s * 4.5); half.receiveShadow = true;
     scene.add(half);
   }
   const lineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -48,19 +48,19 @@ export function createArena(renderer) {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), lineMat);
     m.rotation.x = -Math.PI / 2; m.position.set(x, 0.11, z); scene.add(m);
   };
-  line(9.1, 0.1, 0, 8); line(9.1, 0.1, 0, -8); line(0.1, 16.1, 4.5, 0); line(0.1, 16.1, -4.5, 0);
+  line(9.1, 0.1, 0, 9); line(9.1, 0.1, 0, -9); line(0.1, 18.1, 4.5, 0); line(0.1, 18.1, -4.5, 0); line(9, 0.08, 0, 0);
   line(9, 0.08, 0, 3); line(9, 0.08, 0, -3);
 
   // net
   for (const x of [-4.85, 4.85]) {
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.3, 10), mat(0x334155));
-    post.position.set(x, 1.15, 0); post.castShadow = true; scene.add(post);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.6, 10), mat(0x334155));
+    post.position.set(x, 1.3, 0); post.castShadow = true; scene.add(post);
   }
   const net = new THREE.Mesh(new THREE.PlaneGeometry(9.7, 0.9),
     new THREE.MeshStandardMaterial({ color: 0x1e293b, transparent: true, opacity: 0.55, side: THREE.DoubleSide }));
-  net.position.set(0, 1.5, 0); scene.add(net);
+  net.position.set(0, 1.9, 0); scene.add(net);
   const band = new THREE.Mesh(new THREE.BoxGeometry(9.7, 0.1, 0.05), mat(0xffffff));
-  band.position.set(0, 1.97, 0); band.castShadow = true; scene.add(band);
+  band.position.set(0, 2.37, 0); band.castShadow = true; scene.add(band);
 
   // simple scenery so the screen is never empty sky: dunes, trees, crowd posts
   const dune = mat(0xe8c788);
@@ -88,8 +88,8 @@ export function createArena(renderer) {
   // --- camera fit: whole court plus kerb visible between the HUD pads, as large as possible
   const fitPts = [];
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    fitPts.push(new THREE.Vector3(sx * 5.3, 0, sz * 8.8));
-    fitPts.push(new THREE.Vector3(sx * 4.6, 1.6, sz * 8.0)); // heads of characters at back corners
+    fitPts.push(new THREE.Vector3(sx * 5.3, 0, sz * 10.4));
+    fitPts.push(new THREE.Vector3(sx * 4.6, 1.6, sz * 9.6)); // heads of characters at back corners
   }
   fitPts.push(new THREE.Vector3(-4.9, 2.3, 0), new THREE.Vector3(4.9, 2.3, 0));
   const base = new THREE.Vector3();

@@ -1,145 +1,76 @@
-# Game lane notes
+# Game shell notes
 
-What `index.html`, `src/main.js`, `src/ui.css` and `src/stubs/*` do, as built. Every tuning
-number lives in the `T` object at the top of `src/main.js`; the values below are copied from it.
+What the play lane's files do: `index.html`, `src/main.js`, `src/input.js`, `src/hud.js`, `src/sound.js`,
+`src/ui.css`, `src/stubs/*`. The shell holds no rules. It reads `match.state`, plays the events of `match.step`, and
+sends `match.tap` and `match.swipe`. Rules and their numbers are in `src/match.js` (`docs/match-notes.md`).
 
-## Running
+## Run
 
-Serve the folder over http (ES modules), for example `python3 -m http.server 5313`, then open:
+`python3 -m http.server 5333`, then `http://localhost:5333/`.
 
-| URL | What it does |
+| Flag | What it does |
 | --- | --- |
-| `index.html` | Real `src/arena.js` + `src/characters.js`. If either fails to import, falls back to the stubs with a `console.warn`. |
-| `index.html?stub=1` | Stub modules from `src/stubs/` (plain primitives). |
-| `&auto=1` | A bot plays your side too. Starts by itself and restarts 2.4 s after each match. |
-| `&skill=good\|pro\|bad` | Which bot profile plays your side in auto mode (default `good`). |
-| `&speed=N` | Test only: N fixed 1/60 s simulation steps per frame (1–120). |
-| `&matches=N` | Auto mode: stop on the end screen after N matches. |
+| `?auto=1` | A bot plays your side too, match after match (2 s on the end screen). |
+| `&speed=N` | Testing: N/60 s of match per drawn frame (1-120). No sound, no hit-stop. |
+| `&matches=N` | Auto mode stops after N matches. |
 | `&mute=1` | Never create audio. |
+| `&stub=1` | Stubs for everything. `&stub=match` or `&stub=arena,characters` replaces only those. |
+| `&seed=N` `&to=N` `&rival=` `&skill=` | Fixed seed, points to win, rival bot, your bot in auto mode. |
 
-Auto mode writes one line per match into `<pre id="debuglog">` (score, touches, longest rally,
-and why each point ended). `window.__spike` exposes state for headless checks.
+If a real module fails to load or is not contract v2, its stub is used, with a console warning and a `STUB name` line in
+`<pre id="debuglog">`. Each match also writes one line there. `window.__spike` has `state`, `match`, `stats`,
+`place(charId)`, `charAt(x, y)` and `courtDirection(dx, dy)` for tests.
 
-## Rules as built
+## Input (`src/input.js`)
 
-- **Teams.** Player `z > 0`, rival `z < 0`, one of each kind. Player homes: Boulder (-2.5, 2.4),
-  Ember (2.5, 2.4), Mirage (0, 4.4), Glace (-3, 6.3), Wisp (3, 6.3). Rival mirrors z.
-- **Shot.** From the hitter to a landing spot in the other half. Horizontal motion is linear in
-  time. Height is `y0 + (0.28 - y0)·u + 4H·u(1-u)` with `u = t/flight`. H is the larger of the
-  power's own arc and the arc needed for the ball centre to pass 2.58 over the net (net top 2.0 +
-  ball radius 0.28 + 0.3 clearance). The landing marker fills with `u`.
-- **One touch per side.** The chosen hero runs to a point at 0.9 × reach from the landing spot
-  and strikes when the ball is 0.14 s (`contactLead`) from landing and they are within reach + 0.06.
-  A point is scored only when a real ball lands. Nobody hits out.
-- **Can reach** = not resting, not frozen, and `max(0, distance to spot - reach) <= speed × (flight - t - contactLead)`.
-- **Picking.** While a ball is coming to your half, tap a hero on the court (raycast against
-  `hitMesh`, with a forgiving fallback to the nearest hero within 1.4 of the tapped ground point)
-  or their card. Unreachable shows "Too far", resting shows "Resting" or "Frozen", and nothing is
-  sent, so you can pick again while the clock runs. Tapping another reachable hero re-assigns the
-  ball and the first one walks home. With two Split balls: a tap sends the hero to the open ball
-  they reach most easily; tapping the same hero again switches them to the other ball.
-- **Rest.** A hit sets the hitter's rest to their `cd` (Boulder 2, others 1). Each later touch by
-  the same team takes one off every resting teammate. The serve counts as a touch. Rest and
-  freezing clear when a point ends. After hitting, heroes walk home at 0.75 × speed. Running to a
-  ball is at full speed.
-- **Powers** (every hit and serve uses the hitter's power):
+- **Swipe** = 24 px within the last 90 ms, or 48 px from the first touch at any speed. Looking only at the last 90 ms lets a
+  thumb rest on the glass, wait for green and then flick.
+- It fires while the finger is still moving, so the bar stops about 24 ms into a normal flick, not at the lift.
+  On the lift an attack gets the direction of the whole stroke (`match.swipe` again: the rules keep the first timing).
+- **Tap** = lifted within 0.7 s without becoming a swipe. The place of the first touch counts.
+- A tap goes to the closest body on screen within 62 px. Characters who can act now win near ties.
+- **Aim:** the swipe is laid on the court at the hitter's own place on screen, so the ball follows the line the finger drew.
+- Fingers are read separately, so a resting second finger blocks nothing. Elements inside `[data-ui]` are normal buttons.
+- Page scroll, pinch, double-tap zoom and long-press menus are blocked by `touch-action: none` plus `preventDefault` on
+  touch and gesture events (iOS Safari needs the second part).
 
-| Hero | Power | Flight | Arc H | Effect |
-| --- | --- | --- | --- | --- |
-| Ember | Fireball | 1.0 s | 0.25 (net clearance decides) | low, flat |
-| Glace | Ice Ball | 2.4 s | 5.0 | whoever returns it is frozen: rest 3 touches, stays where they hit |
-| Mirage | Split | 1.9 s | 2.6 | two balls, spots ≥ 3.5 apart, real one random; fake pops at 70 % |
-| Boulder | Quake Slam | 1.35 s | 3.2 | at the hit: shockwave at the landing spot, every rival within 3.2 is shoved out to 3.2 in 0.28 s (clamped to their half) |
-| Wisp | Vanish | 1.75 s | 2.4 | ball, shadow and marker hidden from 15 % to 60 % of the flight |
+## Loop (`src/main.js`)
 
-- **Aim (automatic).** 13 × 10 grid over x ∈ [-3.9, 3.9], |z| ∈ [1.0, 7.3], jittered ±0.15. For
-  each spot: *window* = flight − contactLead − time the fastest free receiver needs (for Boulder,
-  measured from the shoved positions). A minimum window wMin is drawn per shot, and the aimer
-  takes the spot with the smallest window ≥ wMin, plus Gaussian-ish noise (0.16 s). If no spot
-  qualifies it takes the easiest one. With a small chance it goes for the hardest spot (an ace
-  attempt). Aimed at you: wMin 0.62–1.15 s, ace 4 %. Your shots at the rival: wMin 0.5–1.05 s, ace 5 %.
-  Split picks its second spot the same way among spots ≥ 3.5 from the first.
-- **Serve.** The winner of the last point serves; you serve first. You serve by tapping any hero.
-  The bot serves after 0.9–1.4 s with a random hero. Serve height 2.3.
-- **Match.** First to 7. Point pause 1.9 s (heroes cheer or look sad for 1.5 s), then the next serve
-  with everyone snapped home.
+- `match.step` always gets 1/120 s. Positions are drawn between the last two steps. A jump of more than 0.8 m in one step
+  is not blended.
+- Hit-stop pauses match and drawing together: 0.06 s green, 0.04 block, 0.025 white. Off when `speed` > 1.
+- Shake amounts, vibration patterns and tap reach are in `FEEL` at the top of the file. `prefers-reduced-motion` cuts
+  shake and hit-stop to 30 %.
+- Pixel ratio starts at min(device, 2). If more than half of 90 frames take over 21 ms it drops by 0.25, down to 1.
+- Loading runs in small pieces so the bar moves. Portraits are drawn again when a character's GLB arrives.
 
-## Bot
+## HUD (`src/hud.js`)
 
-Per incoming shot: rolls a no-react chance (4 %, or 14 % against Fireball and Vanish). If it
-fails, the ball lands. Otherwise it taps after 0.37–0.64 s (+0.15 s against Vanish). It picks the
-reachable hero with the most slack 75 % of the time, otherwise a random reachable one. Against
-Split it guesses one ball at random, and if that one pops it re-picks for the real ball after
-0.25–0.45 s if anyone can still reach. It never covers both Split balls; a human can.
+- Score, a ball dot at the serving side, touches 1-2-3 in the colour of the team that has the ball.
+- Cards: SERVE, GO, FAR, ON IT, BEST (suggested pass, also `setBadge` above the head), PASS (chosen), BLOCK, ICED.
+- Power bar: the same for serve and attack, beside the hitter, on the left when the hitter is near the right edge. Faded
+  while a pass is queued. `Perfect`, `Early` or `Late` shows at the swipe: green, white or pink by the part that was hit.
+- Hint line from `state.ask`. Each of serve, receive, pass, attack and block stops being explained after the player has done it 3 times
+  (`localStorage` `spikesquad.learned`).
+- Landing spot: yellow on your side, white on theirs (blue and red were hard to see on the turf).
+- Epic save: dark edges, "Swipe!" and a bar with the time left. The slow motion itself comes from `state.timeScale`.
 
-Test profiles for your side in auto mode:
+## Sound and vibration (`src/sound.js`)
 
-| Profile | React | No-react (fast) | Picks | Split |
-| --- | --- | --- | --- | --- |
-| `good` | 0.6–0.95 s | 3 % (8 %) | best slack | covers both |
-| `pro` | 0.3–0.45 s | 0 % (2 %) | best slack | covers both |
-| `bad` | 0.8–1.3 s | 10 % (25 %) | random hero, retries 0.5 s after "Too far" | one |
+All made with WebAudio, no files. A green hit has a click, a body and a low thump; white has less, red is dull.
+Vibration uses `navigator.vibrate` where it exists (Android Chrome). iPhone browsers do not have it, so shake carries the hit there.
+Audio starts at the first touch. The mute button also stops vibration and is remembered (`spikesquad.muted`).
 
-Measured with stubs at `speed=120`, 8 matches each: `good` won 5/8 (49–42 points, about 4.8
-touches per point) before a last small nerf to the rival's reaction (0.34–0.60 → 0.37–0.64 s).
-`bad` won 0/8 (9–56). The final real-time check (speed 1, `good`): **7–6, 7–1, 7–3**, no console
-errors or warnings. One match against the real modules: 2–7, no errors.
+## Checked on 2026-12-15 (desktop Chrome, emulated phone, real touch events, 375 x 812)
 
-Where points come from (good vs rival): the rival loses mostly on Split (wrong guess, no time to
-re-pick); you lose mostly on Vanish and Fireball.
+- Serve, receive, pass, attacks on touch 1, 2 and 3, block, epic save, combos, freeze, end screen, rematch (under 0.1 s).
+- Start and end screens also at 375 x 667.
+- Six `?auto=1&speed=20` matches: 7-3, 7-5, 7-4, 7-6, 7-4, 7-2. Only console errors: missing `wisp.glb` and `milo.glb`.
+- 60 fps at pixel ratio 2 on the Mac, about 50 draw calls and 300,000 triangles.
+- In Node, a slow beginner who only taps (no swipes, 0.6 s to react) won 4 of 20 and had 22 contacts per point.
 
-## Feel
+## Open
 
-- Hit-stop 0.07 s on every hit, 0.13 s on Quake Slam. `arena.shake` 0.55 on a slam, 0.35 on a
-  landing, 0.45 on the point.
-- `fx.burst` on every hit (hitter's accent, 16), every landing (scorer's colour, 22), fake pops
-  (14) and ice returns (20). `fx.trail(pos, style)` every simulation step while the ball is visible.
-- Toast names the power and who hit it, or the point. A small tip above the cards gives tap feedback.
-- WebAudio: hit, one sound per power, pop, pick, nope, landing, point, win or lose, all synthesized.
-  The context is created on the first pointerdown. Mute button top right, stored in `localStorage`
-  under `spikesquad.muted` (errors ignored).
-- HUD pads: `top` = bottom edge of the score bar, `bottom` = window height − top of the card tray,
-  measured with `getBoundingClientRect` at boot and on every `resize` / `visualViewport` resize.
-
-## Exact contract calls main.js makes
-
-```
-arena:      createArena(renderer) → { scene, camera, resize, update, shake }
-            arena.resize(innerWidth, innerHeight, { top, bottom })   boot + every resize
-            arena.update(dt, t)                                      every step
-            arena.shake(0.55 | 0.35 | 0.45)
-characters: KINDS (id, name, power, accent, speed, reach, cd, desc)
-            createCharacter(kindId, team) × 10
-              group.position.set(x, 0, z), group.rotation.y          only these are written
-              hitMesh                                                raycast with intersectObjects(list, false)
-              setRing('none'|'ready'|'blocked'|'rest'|'chosen')      only on change
-              setMode('idle'|'run'|'hit'|'frozen'|'cheer'|'sad')     only on change
-              setDim(0 | 1)                                          only on change
-              update(dt, t)                                          every step
-            renderPortrait(renderer, kindId, 'player', 160)          once per kind, cached; cards + start roster
-            createBall() × 3 (pool): group.position.copy, group.visible, setStyle(style), setOpacity(0|1), update(dt, t)
-            createFx(scene): burst(Vector3, color, n), trail(Vector3, style), shockwave(Vector3, accent, 3.2),
-              createMarker() × 3: group.position.set(x, 0, z), set(progress, teamColour), setVisible(bool)
-              createShadow() × 3: group.visible, set(x, z, ballY)
-              update(dt, t)                                          every step
-```
-
-main.js sets `renderer.setPixelRatio(min(devicePixelRatio, 2))` itself; everything else about the
-renderer is left to `createArena`.
-
-## Known issues
-
-- Balance is measured against bot profiles, not people. A real thumb is probably slower than the
-  `good` profile, so the rival may feel strong; the knobs are `T.aim.atPlayer.wMin` and `T.bots.rival`.
-- Split decides too many of the rival's lost points, because the rival can't cover both balls by design.
-- During Vanish the rings go blank, but "Too far" feedback on a tap still leaks whether a hero can reach.
-- The return starts from the ball's position at contact (about 1 m up), so low returns can look
-  like they leave from the hero's knees.
-- The serve tag in the score bar still shows the last serve on the end screen.
-- The pulsing Play button never stops moving, which makes Playwright's click wait forever (call
-  `.click()` from script instead). Real taps are fine.
-- The headless Chrome CLI command from the brief is unreliable here: in `--headless=new` the page
-  lays out wider than the 390 px capture, and `--virtual-time-budget` does not advance
-  `requestAnimationFrame`, so the game stays on the first serve. The shots in `shots/` were taken
-  with Playwright's headless Chromium at 390 × 844.
-- `?speed=N` runs N trail and particle steps per frame; this is for tests only.
+- Not tried on a real iPhone or Android phone, nor in iOS Safari. Sound was checked for errors, not listened to.
+- Loading takes about 3 to 5 s on a Mac, mostly arena textures, character geometry and shaders. A phone will be slower.
+- The fonts come from Google Fonts; offline the page falls back to system fonts. The contract says no network assets.

@@ -3,9 +3,11 @@
 <head>
 <meta charset="utf-8">
 <title>Spike Squad</title>
-<meta name="claude:search" content="Spike Squad is a portrait mobile arcade volleyball game played in the browser. You never move anyone by hand: when the ball comes over, you tap which of your five fantasy characters goes for it. Each character returns the ball with a power such as Fireball, Ice Ball, Split, Quake Slam or Vanish. First to 7 points beats the rival bot.">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="claude:search" content="Spike Squad is a portrait mobile volleyball game played in the browser with one finger. Tap a teammate to receive or pass, swipe to serve and attack, and swipe on the green part of the power bar for a fast hit. Six characters with their own powers, up to three touches a side, blocks, combos and last-second saves. First to 7 points beats the rival bot.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#14203d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <link rel="icon" href="data:,">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -16,43 +18,67 @@
 <canvas id="game" aria-label="Volleyball court"></canvas>
 
 <div id="hud" class="hud" hidden>
+  <div id="saveFx" class="savefx"><div class="savebox"><b>Swipe!</b><i><u id="saveLeft"></u></i></div></div>
+
   <header class="topbar" id="topbar">
-    <div class="score" aria-live="polite">
-      <div class="side you"><span class="label">YOU</span><b id="sYou">0</b></div>
-      <div class="mid"><span class="vs">FIRST TO 7</span><span class="serve" id="serveTag">YOUR SERVE</span></div>
-      <div class="side riv"><b id="sRiv">0</b><span class="label">RIVAL</span></div>
+    <div class="score">
+      <div class="side you"><span class="label">You</span><b id="sYou">0</b><i class="ball"></i></div>
+      <ol class="touches" id="touches" aria-label="Touches"><li>1</li><li>2</li><li>3</li></ol>
+      <div class="side riv"><i class="ball"></i><b id="sRiv">0</b><span class="label">Rival</span></div>
     </div>
-    <button id="mute" class="iconbtn" aria-label="Mute sound" aria-pressed="false">
-      <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path class="spk" d="M4 9h4l5-4v14l-5-4H4z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/><path class="cross" d="M16 9l6 6M22 9l-6 6"/></svg>
+    <button id="mute" class="mute" data-ui aria-label="Mute sound" aria-pressed="false">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path class="spk" d="M4 9h4l5-4v14l-5-4H4z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/><path class="cross" d="M16.5 9.5l5 5M21.5 9.5l-5 5"/></svg>
     </button>
   </header>
 
   <div id="toast" class="toast" aria-live="polite"></div>
-  <div id="tip" class="tip"></div>
-
+  <div id="bar" class="bar" aria-hidden="true"><span class="w"></span><span class="g"></span><span class="m"></span></div>
+  <div id="words" class="words"></div>
+  <p id="hint" class="hint" aria-live="polite"></p>
   <nav class="tray" id="tray" aria-label="Your squad"></nav>
 </div>
 
-<section id="start" class="overlay start" hidden>
+<section id="start" class="overlay" data-ui hidden>
   <div class="panel">
-    <h1 class="logo"><span>Spike</span><span>Squad</span></h1>
-    <p class="tag">5 heroes. 1 ball. Pick fast.</p>
+    <h1 class="logo">Spike <span>Squad</span></h1>
     <ul class="roster" id="roster"></ul>
-    <p class="how">When the ball comes over, tap the hero who can reach it. They hit back with their power.</p>
-    <button id="play" class="btn big">Play</button>
+    <ol class="how">
+      <li>
+        <svg viewBox="0 0 88 88" aria-hidden="true">
+          <g class="fig"><circle cx="44" cy="27" r="11"/><path d="M27 62c0-13 7-21 17-21s17 8 17 21z"/></g>
+          <g class="finger tapper"><circle class="ripple" cx="52" cy="56" r="13"/><circle cx="52" cy="56" r="9"/></g>
+        </svg>
+        <b>Tap</b><span>a teammate to receive or pass</span>
+      </li>
+      <li>
+        <svg viewBox="0 0 88 88" aria-hidden="true">
+          <path class="path" d="M30 70 58 20"/><path class="path" d="M44 24 58 20 61 34"/>
+          <g class="finger swiper"><circle cx="30" cy="70" r="9"/></g>
+        </svg>
+        <b>Swipe</b><span>to serve, or attack any time</span>
+      </li>
+      <li>
+        <svg viewBox="0 0 88 88" aria-hidden="true">
+          <rect class="red" x="35" y="10" width="18" height="68" rx="9"/><rect class="white" x="35" y="18" width="18" height="36"/><rect class="green" x="35" y="23" width="18" height="17"/>
+          <rect class="marker" x="28" y="68" width="32" height="6" rx="3"/>
+        </svg>
+        <b>On green</b><span>your swipe hits hardest</span>
+      </li>
+    </ol>
+    <button id="play" class="btn">Play</button>
   </div>
 </section>
 
-<section id="end" class="overlay end" hidden>
-  <div class="panel narrow">
-    <p class="kicker" id="endKicker">Match over</p>
+<section id="end" class="overlay" data-ui hidden>
+  <div class="panel">
     <h2 class="result" id="endTitle">You win!</h2>
-    <p class="final"><span class="you" id="endYou">7</span><span class="dash">–</span><span class="riv" id="endRiv">0</span></p>
-    <button id="again" class="btn big">Play again</button>
+    <p class="final"><b class="you" id="endYou">7</b><b class="riv" id="endRiv">0</b></p>
+    <dl class="facts" id="facts"></dl>
+    <button id="again" class="btn">Play again</button>
   </div>
 </section>
 
-<div id="loading" class="loading">Loading…</div>
+<div id="loading" class="loading"><p>Spike <span>Squad</span></p><i><u id="loadBar"></u></i></div>
 <pre id="debuglog" hidden></pre>
 
 <script type="module" src="src/main.js"></script>
