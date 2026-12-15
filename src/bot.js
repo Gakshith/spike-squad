@@ -13,6 +13,8 @@ export const LEVELS = {
   easy:   { react: [0.6, 1.0],   miss: 0.14, missHard: 0.25, best: 0.55,  out: 0.3, bar: 0.2,  hit1: 0.08, hit2: 0.18, open: 0.05, combo: 0.15, follow: 0.7, gap: 0.2,  block2: 0.04, block3: 0.2,  blockSd: 0.2, read: 0.15 },
   normal: { react: [0.48, 0.84],  miss: 0.07, missHard: 0.14, best: 0.78, out: 0.55, bar: 0.15, hit1: 0.1,  hit2: 0.25, open: 0.12, combo: 0.4,  follow: 0.6, gap: 0.45, block2: 0.08, block3: 0.42, blockSd: 0.13, read: 0.38 },
   hard:   { react: [0.36, 0.62], miss: 0.035, missHard: 0.09, best: 0.88, out: 0.75, bar: 0.105, hit1: 0.1, hit2: 0.3,  open: 0.25, combo: 0.65, follow: 0.5, gap: 0.65,  block2: 0.12, block3: 0.5,  blockSd: 0.1, read: 0.6 },
+  // teaches in the tutorial: always three touches, soft balls to easy places (match.js, T.tutor), spikes only when match.tutor asks
+  tutor:  { react: [0.3, 0.45],  miss: 0,    missHard: 0.1,  best: 1,    out: 0, bar: 0, hit1: 0, hit2: 0, open: 0, combo: 0, follow: 1, gap: 0, block2: 0, block3: 0, blockSd: 0, read: 0, noHit: true, tutor: true },
   // player side, for ?auto=1 and tools/sim.mjs
   casual: { react: [0.5, 0.9],   miss: 0.06, missHard: 0.12, best: 0.75, out: 0.35, bar: 0.15, hit1: 0.1,  hit2: 0.25, open: 0.1,  combo: 0.3,  follow: 0.7, gap: 0.45, block2: 0.05, block3: 0.3,  blockSd: 0.15, save: 0.75, read: 0.2 },
   good:   { react: [0.4, 0.7], miss: 0.03, missHard: 0.08, best: 0.88, out: 0.75, bar: 0.105, hit1: 0.12, hit2: 0.3,  open: 0.2,  combo: 0.6,  follow: 0.5, gap: 0.65, block2: 0.08, block3: 0.5,  blockSd: 0.1,  save: 0.95, read: 0.4 },
@@ -102,7 +104,7 @@ export function createBot(level, team, rng) {
       return;
     }
     if (st.phase !== 'rally') { shot = -1; playId = -1; saveAt = null; return; }
-    if (v.saving && team === 'player') {
+    if (v.savingTeam === team) {
       if (saveAt == null) saveAt = rng() < (L.save ?? 0.8) ? v.now + 0.06 : Infinity; // 0.06 here is 0.24 s of real time
       if (v.now >= saveAt) v.swipe(team, { x: 0, z: -1 });
       return;
@@ -114,7 +116,8 @@ export function createBot(level, team, rng) {
     }
     const p = st.play;
     if (p && p.team === team) {
-      if (playId !== v.playSeq) { playId = v.playSeq; plan = makePlan(v); }
+      if (playId !== v.playSeq) { playId = v.playSeq; plan = p.queued ? null : makePlan(v); } // a queued action is from the person it took over from
+      if (L.tutor && v.wantSpike && p.touch === 3 && !p.queued && v.marker >= 0.7) { v.swipe(team, { x: 0, z: -v.side(team) }); plan = null; }
       if (!plan) return;
       if (plan.hit && v.marker >= plan.at) { v.swipe(team, aim(v, v.char(p.charId))); plan = null; }
       else if (!plan.hit && plan.to && v.now >= plan.tapAt) { v.tap(team, plan.to.id); plan = null; }

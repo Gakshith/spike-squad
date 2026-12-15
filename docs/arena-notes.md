@@ -8,11 +8,29 @@
 
 - **Lines** are 0.13 wide (real ones are 0.05), about 4 CSS px on a 375-wide phone. They lie inside the court, as in the rules: the outer edge is the boundary, and the far edge of each attack line is at exactly 3.
 - **Marks:** five dashes past each side line at both attack lines (15 cm long, 20 cm apart), two service marks behind each end line (15 cm long, 20 cm back, in line with the side lines).
-- **Free zone:** 3.3 behind each end line, 1.95 beside the side lines. It is darker and mown lengthways; the court is mown across in 1.5 m stripes, so each attack line sits on a stripe edge.
+- **Free zone:** 3.3 behind each end line, 1.95 beside the side lines. It is the same grass as the court.
 - **Net:** 1 m deep, from 1.4 to 2.4. White head band, foot band, side bands, 10 cm knotted mesh, head cable and tension lines. Antennae are 1.8 long and stand 0.8 above the net at the side lines. Padded posts stand at x = ±5.5.
 - **Net shadow:** the cords are too thin for the shadow map, so their shadow is painted into the court texture along the fixed sun direction (`SUN`). Move the sun and it follows.
-- **Turf:** the painted court canvas carries colour, stripes, wear and lines. A tileable blade texture, normalised to mean 0.5, multiplies it at two scales in the shader, so close detail does not depend on the canvas resolution.
-- Wear is only smeared along the net and behind the end lines. Round worn spots would read as rings under characters.
+- **Turf:** see below.
+
+## Grass colour
+
+One green (`GRASS`) for the court, the free zone and the lawn. Soft variation and a faint 1.5 m mowing pattern stay close to it. To change the grass, change that one constant.
+
+The first v3 court had light and dark stripes, a much darker free zone, a navy vignette, a warm light leak at the top left and cloud shadows that moved over it. All five are now removed or reduced. Average colours at eleven grass points, 375×812:
+
+| | Hue | Brightness (HSV value) | One near-court spot over 75 s |
+| --- | --- | --- | --- |
+| Before | 93–114 | 0.39–0.63 | red channel 100–115 |
+| After | 100–105 | 0.56–0.61 | red channel 78–81 |
+
+Checked for a shift between devices:
+
+- Pixel ratio 1 and 2 agree within 2 levels of 255, and so do Chrome and macOS WebKit (a `WKWebView`, not an iPhone).
+- The blade grain is linear in its texture samples and divided by the texture's own mean (last mip level). Distance, mip level and pixel ratio therefore cannot change the average colour. `main.js` lowers the pixel ratio on slow phones, so this matters.
+- The grain no longer uses `getImageData`, which some privacy modes answer with altered pixels.
+- The sky light needs a half-float render target. Without one, the old grass turned olive (84, 127, 35). `createArena` now detects that and uses a stronger hemisphere light (`HEMI_ONLY`), which gives 74, 139, 43 against the normal 78, 146, 55.
+- The largest texture is 2048 px, within the WebGL 2 minimum. Every canvas colour texture is tagged sRGB. Tone mapping is the same on every device.
 
 ## Camera
 
@@ -50,6 +68,8 @@ Arena alone, 375×812, device pixel ratio 2, `renderer.info`:
 | `createArena` on an M1 Mac (two runs) | 286–311 ms | 316–455 ms |
 
 Not measured on a real phone.
+
+The grass change added no draw calls or triangles. Old and new measured the same within noise on a busy M1: median 6.0–10.8 ms before, 6.2–6.5 ms after.
 
 Where the savings come from:
 

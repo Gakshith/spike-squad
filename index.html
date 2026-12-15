@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Spike Squad</title>
-<meta name="claude:search" content="Spike Squad is a portrait mobile volleyball game played in the browser with one finger. Tap a teammate to receive or pass, swipe to serve and attack, and swipe on the green part of the power bar for a fast hit. Six characters with their own powers, up to three touches a side, blocks, combos and last-second saves. First to 7 points beats the rival bot.">
+<meta name="claude:search" content="Spike Squad is a portrait mobile volleyball game played in the browser with one finger. Tap a teammate to receive or pass, swipe to serve and attack, and swipe on the green part of the power bar for a fast hit. Six characters with their own powers, up to three touches a side, blocks, combos and last-second saves. Play the bot, or send a link and play a friend live, each on your own phone. First to 7 points wins.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#14203d">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -24,7 +24,7 @@
     <div class="score">
       <div class="side you"><span class="label">You</span><b id="sYou">0</b><i class="ball"></i></div>
       <ol class="touches" id="touches" aria-label="Touches"><li>1</li><li>2</li><li>3</li></ol>
-      <div class="side riv"><i class="ball"></i><b id="sRiv">0</b><span class="label">Rival</span></div>
+      <div class="side riv"><i class="ball"></i><b id="sRiv">0</b><span class="label" id="rivalName">Rival</span></div>
     </div>
     <button id="mute" class="mute" data-ui aria-label="Mute sound" aria-pressed="false">
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path class="spk" d="M4 9h4l5-4v14l-5-4H4z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/><path class="cross" d="M16.5 9.5l5 5M21.5 9.5l-5 5"/></svg>
@@ -42,7 +42,7 @@
   <div class="panel">
     <h1 class="logo">Spike <span>Squad</span></h1>
     <ul class="roster" id="roster"></ul>
-    <ol class="how">
+    <ol class="how" id="how">
       <li>
         <svg viewBox="0 0 88 88" aria-hidden="true">
           <g class="fig"><circle cx="44" cy="27" r="11"/><path d="M27 62c0-13 7-21 17-21s17 8 17 21z"/></g>
@@ -65,7 +65,11 @@
         <b>On green</b><span>your swipe hits hardest</span>
       </li>
     </ol>
-    <button id="play" class="btn">Play</button>
+    <div class="modes">
+      <button id="friend" class="btn">Play a friend</button>
+      <button id="play" class="btn plain">Play the bot</button>
+    </div>
+    <button id="howto" class="link">How to play</button>
   </div>
 </section>
 
@@ -75,6 +79,35 @@
     <p class="final"><b class="you" id="endYou">7</b><b class="riv" id="endRiv">0</b></p>
     <dl class="facts" id="facts"></dl>
     <button id="again" class="btn">Play again</button>
+    <p class="note" id="endNote" aria-live="polite"></p>
+    <button id="leave" class="link" hidden>Leave</button>
+  </div>
+</section>
+
+<section id="room" class="overlay" data-ui hidden>
+  <div class="panel">
+    <h2 class="title" id="roomTitle">Play a friend</h2>
+    <p class="lead" id="roomLead">Send this link. The match starts when they join.</p>
+    <p class="code" id="roomCode" aria-label="Room code"></p>
+    <button id="share" class="btn">Share link</button>
+    <button id="join" class="btn">Join match</button>
+    <p class="note" id="roomNote" aria-live="polite"></p>
+    <div id="roomHow" hidden></div>
+    <form id="codeForm" class="codeform">
+      <label for="codeIn">Got a code from a friend?</label>
+      <div><input id="codeIn" maxlength="5" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="ABCDE"><button class="btn small plain">Join</button></div>
+    </form>
+    <button id="roomBack" class="link">Back</button>
+  </div>
+</section>
+
+<div id="count" class="count" aria-live="assertive"></div>
+<section id="pause" class="pause" data-ui hidden>
+  <div class="plate">
+    <h2 id="pauseTitle">Paused</h2>
+    <p id="pauseText"></p>
+    <button id="pauseBot" class="btn small" hidden>Play on against the bot</button>
+    <button id="pauseLeave" class="link dark">Leave the match</button>
   </div>
 </section>
 

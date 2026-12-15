@@ -15,7 +15,8 @@ export const timingOf = (bar) => (zoneOf(bar) === 'green' ? 'perfect' : bar.mark
 export function createHud({ kinds, portrait, hints = true }) {
   const kindOf = (id) => kinds.find((k) => k.id === id);
   const el = Object.fromEntries(['hud', 'topbar', 'sYou', 'sRiv', 'touches', 'toast', 'bar', 'words', 'hint', 'tray', 'saveFx', 'saveLeft', 'start', 'end', 'mute',
-    'roster', 'endTitle', 'endYou', 'endRiv', 'facts', 'loading'].map((id) => [id, $(id)]));
+    'roster', 'endTitle', 'endYou', 'endRiv', 'facts', 'loading', 'again', 'endNote', 'leave', 'rivalName',
+    'how', 'roomHow', 'room', 'roomTitle', 'roomLead', 'roomCode', 'share', 'join', 'roomNote', 'codeForm', 'codeIn', 'count', 'pause', 'pauseTitle', 'pauseText', 'pauseBot'].map((id) => [id, $(id)]));
   const [barW, barG, barM] = el.bar.children, pips = [...el.touches.children];
   let learned = {};
   try { learned = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { /* storage blocked */ }
@@ -119,7 +120,7 @@ export function createHud({ kinds, portrait, hints = true }) {
     if (changed('save', save)) el.saveFx.classList.toggle('on', save);
     if (save) { saveMax = Math.max(saveMax, s.save.left); el.saveLeft.style.transform = `scaleX(${Math.max(0, s.save.left / saveMax)})`; } else saveMax = 0.01;
   }
-  let trayH = 100, saveMax = 0.01;
+  let trayH = 100, saveMax = 0.01, rival = 'Rival';
 
   return {
     el, build, update, word,
@@ -144,7 +145,7 @@ export function createHud({ kinds, portrait, hints = true }) {
     card(id, cls) { const c = cards.get(id); if (c) { c.classList.remove('hit', 'nope'); replay(c, cls); } },
     power(kindId) { const k = kindOf(kindId); if (k) toast('power', k.power, { accent: k.accent }); },
     combo(name, ids) { toast('combo', name, { imgs: ids, accent: 0xffffff }); },
-    point(team, reason) { const won = team === 'player'; toast('point' + (won ? '' : ' riv'), won ? 'Point!' : 'Rival point', { small: (REASON[reason] || ['', ''])[won ? 0 : 1] }); },
+    point(team, reason) { const won = team === 'player'; toast('point' + (won ? '' : ' riv'), won ? 'Point!' : `${rival} scores`, { small: (REASON[reason] || ['', ''])[won ? 0 : 1] }); },
     clearToast() { el.toast.className = 'toast'; },
     portraitsChanged(kindId, chars) {
       const i = chars.findIndex((c) => c.kind === kindId);
@@ -152,11 +153,34 @@ export function createHud({ kinds, portrait, hints = true }) {
       for (const img of [cards.get(chars[i].id).querySelector('img'), el.roster.children[i].querySelector('img')]) img.src = portrait(kindId);
     },
     showStart(v) { el.start.hidden = !v; },
+    setRival(name) { rival = name; el.rivalName.textContent = name; },
+    note(text, tone = '') { for (const n of [el.roomNote, el.endNote]) { n.textContent = text; n.className = 'note ' + tone; } },
+    // the screen where two people find each other. mode: 'host' | 'guest' | null
+    showRoom(mode, code = '', { joining = false, stuck = false } = {}) {
+      el.room.hidden = !mode;
+      if (!mode) return;
+      const host = mode === 'host';
+      el.roomTitle.textContent = host ? 'Play a friend' : joining ? 'Joining' : 'You are invited';
+      el.roomLead.textContent = host ? 'Send this link. The match starts when they join.' : joining ? 'Keep this page open.' : 'One match, live, each on your own phone.';
+      el.roomCode.textContent = '';
+      for (const ch of code) { const s = document.createElement('span'); s.textContent = ch; el.roomCode.append(s); }
+      if (!host && !el.roomHow.firstChild) { const how = el.how.cloneNode(true); how.removeAttribute('id'); el.roomHow.append(how); }
+      el.roomHow.hidden = host || joining;          // an invited friend skips the tutorial, so the three rules are here
+      el.share.hidden = el.codeForm.hidden = !host;
+      el.join.hidden = host || (joining && !stuck); el.join.textContent = stuck ? 'Try again' : 'Join match';
+    },
+    count(n) { const t = n > 0 ? String(n) : ''; if (changed('count', t)) { el.count.textContent = t; if (t) replay(el.count, 'show'); } },
+    pause(p) {                                    // null or { title, text, bot }
+      if (!changed('pause', p ? p.title + p.text + p.bot : '')) return;
+      el.pause.hidden = !p;
+      if (p) { el.pauseTitle.textContent = p.title; el.pauseText.textContent = p.text; el.pauseBot.hidden = !p.bot; }
+    },
     showEnd(v, data) {
       el.end.hidden = !v;
       if (!v) return;
       const won = data.score.player > data.score.rival;
-      el.end.classList.toggle('lost', !won); el.endTitle.textContent = won ? 'You win!' : data.score.rival - data.score.player <= 2 ? 'So close' : 'Rival wins';
+      el.leave.hidden = !data.live; el.again.disabled = false; el.endNote.textContent = ''; el.endNote.className = 'note';
+      el.end.classList.toggle('lost', !won); el.endTitle.textContent = won ? 'You win!' : data.score.rival - data.score.player <= 2 ? 'So close' : `${rival} wins`;
       el.endYou.textContent = data.score.player; el.endRiv.textContent = data.score.rival;
       el.facts.textContent = '';
       for (const [k, v2] of data.facts) { const d = document.createElement('div'); d.innerHTML = '<dt></dt><dd></dd>'; d.firstChild.textContent = k; d.lastChild.textContent = v2; el.facts.append(d); }

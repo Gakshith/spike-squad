@@ -75,8 +75,12 @@ const portrait = (id) => {
 const hud = createHud({ kinds: KINDS, portrait, hints: !AUTO });
 
 let match, matchNo = 0, stats;
-const newMatch = () => {
-  match = matchMod.createMatch({ seed: Number(Q.get('seed')) || (Math.random() * 2 ** 31) | 0, firstTo: Number(Q.get('to')) || undefined, playerBot: AUTO ? Q.get('skill') || 'normal' : null, rivalBot: Q.get('rival') || 'normal' });
+const localMatch = (more = {}) => matchMod.createMatch({ seed: Number(Q.get('seed')) || (Math.random() * 2 ** 31) | 0, firstTo: Number(Q.get('to')) || undefined, playerBot: AUTO ? Q.get('skill') || 'normal' : null, rivalBot: Q.get('rival') || 'normal', ...more });
+const newMatch = (made) => {
+  match = made || localMatch();
+  resetStats();
+};
+const resetStats = () => {
   stats = { points: 0, perfect: 0, touches: 0, rally: 0, longest: 0, blocks: 0, saves: 0, reasons: {} };
 };
 newMatch();
@@ -192,15 +196,16 @@ function courtDirection(dx, dy) {
 
 // ---------------------------------------------------------------- input
 const say = (charId, text, tone, shift = 0) => { const p = place(charId); hud.word(text, p.x + shift, Math.max(130, p.y - p.h - 18), tone); };
-const playing = () => ['serve', 'rally'].includes(match.state.phase) && !AUTO;
+const playing = () => ['serve', 'rally'].includes(match.state.phase) && !AUTO && (!live || live.open);
 function onTap({ x, y, target }) {
   if (!playing()) return;
   const card = target instanceof Element && target.closest('.card');
   tapChar(card ? card.dataset.char : charAt(x, y));
 }
 function tapChar(id) {
-  if (!id) return;
+  if (!id || !coached((c) => c.allowTap(id), true)) return;
   const r = match.tap(id);
+  coached((c) => c.acted('tap', r));
   if (r === 'receive' || r === 'pass' || r === 'block') {
     hud.learn(r); hud.card(id, 'hit'); sound.play('select'); sound.buzz(FEEL.buzz.select);
   } else if (r === 'far' || r === 'frozen') { hud.card(id, 'nope'); sound.play('nope'); say(id, r === 'far' ? 'Too far' : 'Frozen', 'bad'); }
@@ -209,7 +214,10 @@ function onSwipe({ dx, dy }) {
   if (!playing()) return;
   const { bar, play } = match.state, again = (bar && bar.stopped) || (play && play.queued === 'attack');
   const fresh = bar && { ...bar };                                                    // read before the swipe stops it
-  const r = match.swipe(courtDirection(dx, dy));
+  const dir = courtDirection(dx, dy);
+  if (!coached((c) => c.allowSwipe(dir), true)) return;
+  const r = match.swipe(dir);
+  coached((c) => c.acted('swipe', r));
   aiming = r === 'attack' ? play.charId : null;
   if (r === 'idle') return;
   if (r === 'save') return;                                                           // the dive event speaks for it
@@ -233,7 +241,7 @@ const charOf = (id) => match.state.chars.find((c) => c.id === id);
 const kindOf = (id) => KINDS.find((k) => k.id === id);
 const at = (e) => new THREE.Vector3(e.x, e.y ?? 0.05, e.z);
 const shake = (a) => arena.shake(a * calm);
-const stop = (s) => { if (SPEED === 1) hitStop = Math.max(hitStop, s * calm); };
+const stop = (s) => { if (SPEED === 1 && !match.remote) hitStop = Math.max(hitStop, s * calm); };
 const squash = (a) => { for (const s of balls) if (s.id !== null) s.b.squash(a); };
 const on = {
   matchStart() { hud.score(match.state.score); },
@@ -261,7 +269,7 @@ const on = {
   pop(e) { sound.play('pop'); fx.burst(at(e), 0xd9b8ff, 14); },
   net(e) { sound.play('net'); squash(0.5); fx.burst(at(e), 0xffffff, 6); },
   bounce(e) { sound.play('bounce'); squash(0.8); fx.dust(at({ ...e, y: 0.05 })); shake(FEEL.shake.bounce); },
-  saveStart() { sound.play('slow'); sound.buzz(FEEL.buzz.select); },
+  saveStart(e) { if (e.team && e.team !== 'player') return; sound.play('slow'); sound.buzz(FEEL.buzz.select); },
   point(e) {
     const won = e.team === 'player';
     stats.points++; stats.rally = 0; stats.reasons[e.reason] = (stats.reasons[e.reason] || 0) + 1;
@@ -270,7 +278,7 @@ const on = {
   },
   matchEnd(e) {
     const s = match.state.score;
-    showEndIn(1.3, { score: { ...s }, facts: [['Perfect hits', stats.perfect], ['Longest rally', stats.longest], ['Blocks', stats.blocks]] });
+    showEndIn(1.3, { score: { ...s }, live: !!live, facts: [['Perfect hits', stats.perfect], ['Longest rally', stats.longest], ['Blocks', stats.blocks]] });
     sound.play(e.winner === 'player' ? 'win' : 'lose');
     dlog(`MATCH ${matchNo}: YOU ${s.player} - ${s.rival} RIVAL | ${match.state.time.toFixed(0)} s, points ${stats.points}, touches ${stats.touches}, longest ${stats.longest}, blocks ${stats.blocks}, saves ${stats.saves}, perfect ${stats.perfect}, ended ${JSON.stringify(stats.reasons)}`);
     window.__matchesDone = matchNo; endT = 0;
@@ -280,15 +288,182 @@ let comboAt = 0, endT = 0, endCard = null;
 const showEndIn = (left, data) => { endCard = { left, data }; };                        // let the last ball bounce first
 
 // ---------------------------------------------------------------- flow
-function startMatch() {
-  if (match.state.phase !== 'menu') newMatch();
+function freshScreen() {
   matchNo++; hitStop = 0; acc = 0; endCard = null;
-  hud.showStart(false); hud.showEnd(false); hud.clearToast(); hud.score({ player: 0, rival: 0 });
-  match.start(); observe(); remember();
+  hud.showStart(false); hud.showEnd(false); hud.showRoom(null); hud.clearToast(); hud.score(match.state.score);
 }
+function begin(made) {                            // a match that runs on this phone
+  if (made || match.state.phase !== 'menu' || match.remote) newMatch(made);
+  freshScreen(); match.start(); observe(); remember();
+}
+function startMatch() { hud.setRival('Rival'); begin(); }
+
+// ---------------------------------------------------------------- tutorial: a coach inside a real match, see src/tutorial.js
+// Whatever goes wrong in there, the player ends up in a normal match.
+let coach = null;
+const tutorialSeen = () => { try { return !!localStorage.getItem('spikesquad.tutorial'); } catch { return true; } };
+function coached(fn, otherwise) {
+  if (!coach) return otherwise;
+  const c = coach;
+  try { return fn(c); } catch (e) {
+    console.warn('tutorial stopped:', e.message);
+    if (coach === c) { coach = null; try { c.close(); } catch { /* already broken */ } startMatch(); }
+    return otherwise;
+  }
+}
+let opening = false;
+async function startTutorial() {
+  if (opening) return;                             // a second tap while the file loads
+  opening = true;
+  try {
+    const { createTutorial } = await import('./tutorial.js');
+    hud.setRival('Rival');
+    begin(localMatch({ rivalBot: 'tutor', firstTo: 99, playerBot: null }));
+    coach = createTutorial({ match, place, courtDirection, sound, onDone: () => { coach = null; startMatch(); } });
+  } catch (e) { console.warn('no tutorial, starting a match:', e.message); coach = null; startMatch(); }
+  opening = false;
+}
+
+// ---------------------------------------------------------------- live: two phones, see src/net.js and docs/game-notes.md
+// live = { room, role, feed, started, open, hold, gone, bot, mine, theirs }. The host's `hold` is the 3-2-1 both see.
+let live = null, net = null;
+const COUNT = 3, OFFER_BOT = 30;                  // seconds
+const store = {                                   // this tab only: a reload comes back to the same room and the same seat
+  get(k) { try { return JSON.parse(sessionStorage.getItem('spikesquad.' + k)); } catch { return null; } },
+  set(k, v) { try { v ? sessionStorage.setItem('spikesquad.' + k, JSON.stringify(v)) : sessionStorage.removeItem('spikesquad.' + k); } catch { /* blocked */ } },
+};
+const roomInUrl = (Q.get('room') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5);
+const testing = { relay: flag('relay'), lag: Math.max(0, Math.min(1000, Number(Q.get('lag')) || 0)) };
+const forgetLink = () => { if (location.search.includes('room=')) history.replaceState(null, '', location.pathname); };
+
+async function openRoom(role, code) {
+  try { net ||= await import('./net.js'); } catch { hud.note('Could not load live play. Check your internet and try again.', 'bad'); return; }
+  closeRoom();
+  const kept = store.get(role), same = kept && (role === 'host' ? Date.now() - kept.at < 20 * 60e3 : kept.code === code);
+  const room = role === 'host' ? net.hostRoom({ ...testing, code: same ? kept.code : null, token: same ? kept.token : undefined })
+    : net.joinRoom(code, { ...testing, token: same ? kept.token : undefined });
+  const L = live = { room, role, feed: null, started: false, open: false, hold: 0, gone: null, bot: false, mine: false, theirs: false };
+  const keep = () => store.set(role, { code: room.code, token: room.token, at: Date.now() });
+  keep();
+  if (role === 'host') L.feed = net.createHostFeed(room, () => (L.started && L === live ? match : null));
+  else newMatch(net.createRemoteMatch(room, localMatch({ rivalBot: null })));
+  room.on('code', () => { keep(); showRoom(); });
+  room.on('change', () => { if (L === live) showRoom(); });
+  room.on('message', (m) => { if (m.k === 'again' && L === live) { L.theirs = true; rematch(); } });
+  room.on('join', () => {
+    if (L !== live) return;
+    keep(); awake();
+    if (role === 'guest') return;
+    if (!L.started) startLive();
+    else L.hold = COUNT;
+  });
+  showRoom();
+}
+function startLive() {                            // host only
+  const L = live;
+  Object.assign(L, { started: true, hold: COUNT, gone: null, mine: false, theirs: false });
+  hud.setRival('Friend');
+  begin(localMatch({ rivalBot: null, serving: (L.games = (L.games || 0) + 1) % 2 ? 'player' : 'rival' }));
+}
+function closeRoom() { if (live) { live.room.close(); live = null; } hud.pause(null); hud.count(0); }
+function leaveLive() {                            // back to the first screen
+  closeRoom(); store.set('host', null); forgetLink();
+  endCard = null; newMatch(); observe(); remember(); hud.clearToast();
+  hud.setRival('Rival'); hud.score(match.state.score); hud.showEnd(false); hud.showRoom(null); hud.showStart(true);
+}
+function rematch() {
+  const L = live;
+  if (L.role === 'host' && L.mine && L.theirs && match.state.phase === 'end') return startLive();
+  if (L.mine) { hud.el.again.disabled = true; hud.note('Waiting for your friend', 'wait'); } else if (L.theirs) hud.note('Your friend wants to play again');
+}
+function playOnWithBot() {
+  const L = live;
+  if (L.role === 'host') { L.bot = true; L.gone = null; L.hold = 0; match.setBot('rival', 'normal'); hud.setRival('Bot'); hud.pause(null); return; }   // the room stays open for them
+  const score = { ...match.state.score };
+  closeRoom(); forgetLink();
+  const m = localMatch({ score });
+  Object.assign(m.state.score, score);            // in case match.js has no `score` option
+  begin(m); hud.setRival('Bot');
+}
+
+const ROOM_TEXT = {
+  full: 'This room already has two players. Ask your friend for a new link.',
+  old: 'You two have different versions of the game. Both reload the page, then try again.',
+  unsupported: 'This browser cannot play live. Open the link in Safari or Chrome.',
+  broker: 'Cannot reach the meeting point. Check your internet. Still trying.',
+  absent: 'Waiting for your friend. Their game is not open right now, or the code is wrong. Still trying.',
+  path: 'Your two networks do not let the phones connect. Try the same Wi-Fi, or switch off a VPN. Still trying.',
+};
+function showRoom() {
+  const L = live, { status, trouble, code } = L.room, stuck = ['full', 'old', 'unsupported'].includes(status);
+  if (L.started || (L.role === 'guest' && match.state.phase !== 'menu' && !stuck)) return;
+  hud.showStart(false); hud.showRoom(L.role, code, { joining: true, stuck });
+  if (stuck) hud.note(ROOM_TEXT[status], 'bad');
+  else if (trouble && (L.role === 'guest' || trouble === 'broker')) hud.note(ROOM_TEXT[trouble], trouble === 'absent' ? 'wait' : 'bad');
+  else hud.note(L.role === 'host' ? (status === 'opening' ? 'Opening the room' : 'Waiting for your friend') : status === 'ready' ? 'Starting' : 'Connecting', 'wait');
+}
+async function share() {
+  const url = live.room.link;
+  if (navigator.share) { try { await navigator.share({ title: 'Spike Squad', text: 'Play me at Spike Squad', url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(url); hud.el.share.textContent = 'Link copied'; } catch { prompt('Copy this link', url); }
+  setTimeout(() => { hud.el.share.textContent = 'Share link'; }, 1800);
+}
+
+// Every frame: may the match move, and what do the two people need to read?
+function liveFrame(real, t) {
+  const L = live, s = match.state, running = s.phase !== 'menu' && s.phase !== 'end', guest = L.role === 'guest';
+  if (guest && s.phase !== 'menu' && L.no !== match.no) {      // the first picture of a new match
+    Object.assign(L, { started: true, no: match.no, mine: false, theirs: false });
+    hud.setRival('Friend'); resetStats(); freshScreen();
+  }
+  if (!L.started) return guest;                   // the guest listens for the first picture, the host waits for a friend
+  const here = L.room.live;
+  if (L.bot && here) { L.bot = false; match.setBot('rival', null); hud.setRival('Friend'); L.hold = COUNT; }   // the friend is back
+  if (here || L.bot || !running) { if (L.gone !== null && !guest && running && !L.bot) L.hold = COUNT; L.gone = null; } else L.gone ??= t;
+  if (!guest && here && L.hold > 0 && running) L.hold = Math.max(0, L.hold - real);
+  const hold = guest ? match.hold : L.hold;
+  L.open = L.bot || (here && hold <= 0);
+  hud.count(L.gone === null && running && !L.bot ? Math.ceil(hold) : 0);
+  const { status, trouble, peerAway } = L.room, long = L.gone !== null && t - L.gone > OFFER_BOT * 1000;
+  hud.pause(L.gone === null ? null
+    : status === 'left' ? { title: 'Your friend left', text: 'The match waits if they come back.', bot: true }
+    : ['full', 'old', 'unsupported'].includes(status) ? { title: 'Cannot get back in', text: ROOM_TEXT[status], bot: true }
+    : status === 'ready' && peerAway ? { title: 'Paused', text: 'Your friend left the game for a moment. The match waits.', bot: long }
+    : navigator.onLine === false ? { title: 'No internet', text: 'Your phone is offline. The match waits and comes back by itself.', bot: long }
+    : { title: 'Connection lost', text: trouble === 'broker' ? ROOM_TEXT.broker : 'Getting your friend back. The match waits.', bot: long });
+  if (s.phase === 'end' && (status === 'left' || status === 'lost') && !hud.el.end.hidden) hud.note(status === 'left' ? 'Your friend left' : 'Connection lost. Getting your friend back', status === 'left' ? '' : 'wait');
+  if (guest && s.phase === 'end' && !endCard && hud.el.end.hidden && (L.endFor = (L.endFor || 0) + real) > 2) on.matchEnd({ winner: s.score.player > s.score.rival ? 'player' : 'rival' });   // joined again after the last point
+  else if (s.phase !== 'end') L.endFor = 0;
+  if (guest) { const k = s.score.player + '-' + s.score.rival; if (k !== L.scoreShown) { L.scoreShown = k; hud.score(s.score); } }
+  if (L.feed) { L.feed.setOpen(L.open); L.feed.frame(t, { no: matchNo, hold: L.hold }); }
+  return guest || L.open || !running;
+}
+
+let wakeLock = null, hiddenAt = 0;
+async function awake() { try { if (!document.hidden && (!wakeLock || wakeLock.released)) wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* not allowed, battery low */ } }
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); live?.room.setAway(true); } else { live?.room.setAway(false, Date.now() - hiddenAt); if (live) awake(); }
+});
+window.addEventListener('online', () => live?.room.wake());
+window.addEventListener('pagehide', (e) => { if (!e.persisted) live?.room.send({ k: 'bye' }); });
+
 const onPress = (id, fn) => document.getElementById(id).addEventListener('click', () => { sound.unlock(); fn(); });
-onPress('play', startMatch);
-onPress('again', startMatch);
+onPress('play', () => (tutorialSeen() ? startMatch() : startTutorial()));
+onPress('howto', startTutorial);
+onPress('again', () => { if (!live) return startMatch(); live.mine = true; live.room.send({ k: 'again' }); rematch(); });
+onPress('friend', () => { hud.showStart(false); hud.showRoom('host', '     '); hud.note('Opening the room', 'wait'); openRoom('host'); });
+onPress('share', () => live && share());
+onPress('join', () => openRoom('guest', roomInUrl || live?.room.code));
+onPress('roomBack', leaveLive);
+onPress('leave', leaveLive);
+onPress('pauseLeave', leaveLive);
+onPress('pauseBot', playOnWithBot);
+document.getElementById('codeForm').addEventListener('submit', (e) => {
+  e.preventDefault(); sound.unlock();
+  const code = hud.el.codeIn.value.toUpperCase().replace(/[^A-Z]/g, '');
+  if (code.length !== 5) return hud.note('A code has five letters.', 'bad');
+  hud.el.codeIn.blur(); history.replaceState(null, '', '?room=' + code); openRoom('guest', code);
+});
 const showMute = () => { hud.el.mute.setAttribute('aria-pressed', String(sound.muted)); hud.el.mute.setAttribute('aria-label', sound.muted ? 'Turn sound on' : 'Mute sound'); };
 onPress('mute', () => { sound.setMuted(!sound.muted); showMute(); });
 showMute();
@@ -321,7 +496,8 @@ function advance(dt) {
     remember();
     const events = match.step(FEEL.step) || [];
     observe();
-    for (const e of events) if (on[e.type]) on[e.type](e);
+    if (live?.feed && live.started) live.feed.events(events, matchNo);
+    for (const e of events) { if (on[e.type]) on[e.type](e); coached((c) => c.event(e)); }
     if (hitStop > 0) { remember(); acc = 0; return; }      // hold exactly on the contact
   }
 }
@@ -338,7 +514,11 @@ function frame(now) {
   const real = Math.min(0.05, Math.max(0, ms / 1000));
   watchSpeed(ms);
   let dt = real;
-  if (hitStop > 0) { hitStop -= real; dt = 0; } else if (match.state.phase !== 'menu') advance(SPEED > 1 ? SPEED / 60 : real);
+  const moving = !live || liveFrame(real, now), k = coached((c) => c.step(real), 1), pace = Number.isFinite(k) ? Math.max(0, Math.min(3, k)) : 1;   // the coach slows or stops time
+  if (hitStop > 0) { hitStop -= real; dt = 0; } else if (!moving) { if (match.state.phase === 'rally') dt = 0; }
+  else if (match.state.phase !== 'menu' || match.remote) advance((SPEED > 1 ? SPEED / 60 : real) * pace);
+  dt *= pace;
+  if (live && live.gone !== null && match.state.phase === 'rally') dt = 0;
   if (endCard && (endCard.left -= real) <= 0) { hud.clearToast(); hud.showEnd(true, endCard.data); endCard = null; }
   if (AUTO) {
     if (match.state.phase === 'menu') startMatch();
@@ -356,8 +536,12 @@ draw(1, 0.016, 0);
 if (renderer.compileAsync) await renderer.compileAsync(scene, camera).catch(() => {});   // shaders, without freezing the page
 await loaded(0.95);
 renderer.render(scene, camera);
-hud.showStart(!AUTO);
+if (roomInUrl.length === 5 && !AUTO) { hud.showRoom('guest', roomInUrl); hud.note(''); }
+else hud.showStart(!AUTO);
+if (!match.view) document.getElementById('friend').disabled = true;             // the stub match has no second player
+const keptRoom = store.get('host');                                             // the phone threw the page away while the link was being sent
+if (keptRoom && !roomInUrl && !AUTO && Date.now() - keptRoom.at < 20 * 60e3) openRoom('host');
 hud.el.loading.hidden = true;
 requestAnimationFrame(frame);
 
-window.__spike = { get match() { return match; }, get state() { return match.state; }, get pixelRatio() { return pixelRatio; }, get stats() { return stats; }, place, charAt, courtDirection, startMatch, renderer };
+window.__spike = { get match() { return match; }, get state() { return match.state; }, get pixelRatio() { return pixelRatio; }, get stats() { return stats; }, get live() { return live; }, get coach() { return coach; }, place, charAt, courtDirection, startMatch, renderer };

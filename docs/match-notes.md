@@ -9,10 +9,11 @@ at the top of `src/bot.js`.
 ## Run it
 
 ```bash
-node tools/sim.mjs                       # 60 matches for each of 6 pairings + random input, about 1 minute
+node tools/sim.mjs                       # 60 matches for each of 6 pairings, two players, random input: a few minutes
 node tools/sim.mjs 200 --only casual:normal
 node tools/sim.mjs 200 --strategies      # one fixed habit all match long: is each choice worth it?
 node tools/sim.mjs 60 --only casual:normal --set dash=1.2,fly.green=1.1   # try a number without editing it
+node tools/sim.mjs 100 --two             # only the two player part
 node tools/sim.mjs --only casual:normal --trace 7                         # print every event of one match
 ```
 
@@ -36,7 +37,7 @@ characters excepted), no teleporting, matches end, same seed = same match at 30 
 - **Out of position** = defenders 1.5 m from their places on average, or one of them frozen. It adds 0.07 to the green part.
 - **Block.** Hands are at the top 0.32 s after the tap. Within 0.13 s of the ball crossing (less for green and Milo) it goes straight back;
   within 0.29 s it is slowed and stays playable. High balls (Ice, lobs) go over the block. Serves and soft balls cannot be blocked.
-- **Epic save.** Starts 0.42 s before landing. Cooldown 40 s, player side only. It needs a character within 3.4 m.
+- **Epic save.** Starts 0.42 s before landing. Cooldown 40 s for each side. People only: a bot rival has none. It needs a character within 3.4 m.
 - **Start order** puts combo partners two places apart, so three of the six rotations have one combo pair in front and three have none.
 
 ### Choices the contract leaves open
@@ -57,6 +58,50 @@ also of a hidden ball (with a small delay), and do not know which Split ball is 
 and block it more (`read`).
 
 Rival: `easy`, `normal`, `hard`. Player side: `casual`, `good`, `taps` (never swipes in a rally). Any object shaped like a level works too.
+
+## Two players
+
+`view`, `tapAs`, `swipeAs` and `setBot` are in the contract. How lag is handled:
+
+- **`at`** (the `state.time` on the sender's screen) decides where the bar marker was, when a block jump started and whether a pick was still in reach. At most 0.35 s back.
+- **What the input was for.** A block tap that arrives after the hit still blocks if the ball has not crossed the net. An input meant for a touch that is over
+  gives `idle`; it never becomes a red on the next touch. An epic save swiped in time counts even if it arrives just after the window.
+- **Lead.** Judging inputs in the past is not enough: many arrive after the contact. So the match learns each side's lag from its `at` values
+  and gives that side that much longer: balls and passes to it fly longer, its bar ends earlier, its save window is longer. On its own late screen
+  the timing looks normal. Without `at` the lead is 0, so single player and the host are untouched.
+- **`view(team)`** hides what the other side has queued. `state.play` does not (unchanged from v2).
+- **`createMatch({ score: { player, rival }, serving })`** goes on from a score (kept below `firstTo`) and sets who serves first. Both are optional.
+- **`setBot`** keeps what was queued and resets the learned lag of that side.
+
+Single player is unchanged: events and full state of 60 matches (five pairings, two of them with scripted input) give the same hash as the published version.
+
+Scripted people, equal skill, acting only through `tapAs` and `swipeAs` on what they see `delay` seconds late. 200 matches each, give or take 7 points on wins:
+
+| Delay host / guest | Host wins | Host's share of points | Green, host / guest | Match |
+| --- | --- | --- | --- | --- |
+| 0 / 0 s | 46 % | 49.3 % | 59 / 59 % | 263 s |
+| 0 / 0.1 s | 42 % | 47.3 % | 59 / 59 % | 258 s |
+| 0 / 0.25 s | 53 % | 51.9 % | 58 / 60 % | 273 s |
+| 0.25 / 0 s | 48 % | 48.5 % | 60 / 59 % | 279 s |
+| 0 / 0 s, sides handed to a bot and back 24 times a match | 56 % | 51.1 % | 60 / 58 % | 234 s |
+
+Before the lead was added, a guest with 0.25 s won 14 % of matches. The sim fails if a share of points leaves 44 to 56 %.
+
+Limits: the two people are scripts with the same average skill, with a constant delay and no lost or jittery messages.
+Real networks were not tested here. With 0.25 s of delay about one in six chosen passes on touch 1 comes too late and goes to the suggested teammate instead.
+Two equal players have long matches, over 4 minutes.
+
+## Tutorial rival
+
+`rivalBot: 'tutor'` uses three touches and sends soft balls (about 2.2 s) to where a character stands. It never blocks, uses no powers, and never hits the net or out.
+It cannot return everything: a hard spike into a gap still wins the point. Numbers are in `T.tutor`.
+
+`match.tutor({ ... })` returns `true` if the rival is a tutor, `false` otherwise:
+
+- `spike: true` makes it spike on touch 3: slow (1.6 s), straight on, no power. **It stays on until `spike: false`.** The swipe comes about 0.35 s before the hit,
+  so `state.play.queued` is `'attack'` in time. A block tapped 0.16 s before the hit touched the ball 431 of 433 times; tapped 0.30 s before, 184 of 236.
+- `to: charId` sends its next ball over the net (serve or attack) to that character. Once.
+- `save: true` sends its next ball to the widest gap, about 2.4 m from anyone, and no character can be picked for it. The save cooldown is ignored. Once.
 
 ## Numbers (2026-12-15)
 
@@ -96,7 +141,7 @@ Time to decide, with contact as the deadline: about 1.3 s on touches 2 and 3. Ri
 
 - Touch 1 attacks are a surprise weapon only. As a plan they lose.
 - Combos are worth little: the gain in the table is inside the noise.
-- The epic save is strong (29 % without it) and the rival has none, so it carries the casual win rate.
+- The epic save is strong (29 % without it) and a bot rival has none, so it carries the casual win rate.
 - The steps between levels are steep: `good` never lost to `normal`, `casual` wins 99 % against `easy`. Real players will fall in between;
   one more level may be needed.
 - A player who only taps wins 36 % against `easy`.

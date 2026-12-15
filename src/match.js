@@ -1,6 +1,6 @@
 // Spike Squad: the whole match, without DOM or three.js, so it also runs in Node.
 // Interface and rules: docs/module-contract.md (v2). How it is built and tuned: docs/match-notes.md.
-// Same seed + same inputs at the same steps = same match.
+// Same seed + same inputs at the same steps = same match. Either side can be a person (tapAs, swipeAs) or a bot (setBot).
 import { createBot } from './bot.js';
 
 // ---------------------------------------------------------------- tuning
@@ -71,6 +71,9 @@ export const T = {
     meteor:  { name: 'Meteor',        kinds: ['boulder', 'ember'], style: 'meteor',  fly: 0.87, shove: 2.5 },
     phantom: { name: 'Phantom Twins', kinds: ['mirage', 'wisp'],   style: 'phantom', fly: 1.26, split: 2.9, pop: 0.5, hide: [0.12, 0.36] },
   },
+  lag: { max: 0.35, learn: 0.25, rush: 2.5, dive: 30 }, // two phones: see "lead" below; rush = how much faster a late pick may run
+  // the tutorial's rival: flight seconds of its serve, return, spike and of the ball nobody can reach
+  tutor: { serve: 2.1, soft: 2.2, spike: 1.6, save: 1.15, margin: 0.45, pierce: 1.5 },
   shoveTime: 0.28,
   pointPause: 1.6,
 };
@@ -129,10 +132,12 @@ function timeAtHeight(p, h) { // on the way down
 const at = (p, t) => ({ x: p.x0 + p.vx * t, y: p.y0 + p.vy * t - (p.g * t * t) / 2, z: p.z0 + p.vz * t });
 
 // ================================================================ match
-export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, rivalBot = 'normal' } = {}) {
+// score and serving: go on from another match's score, choose who serves first.
+export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, rivalBot = 'normal', score = null, serving = 'player' } = {}) {
+  const from = (v) => (Number.isFinite(v) ? clamp(Math.floor(v), 0, firstTo - 1) : 0); // never starts already won
   const rng = makeRng(seed * 7919 + 17);
   const state = {
-    phase: 'menu', score: { player: 0, rival: 0 }, serving: 'player', timeScale: 1, time: 0,
+    phase: 'menu', score: { player: from(score?.player), rival: from(score?.rival) }, serving: serving === 'rival' ? 'rival' : 'player', timeScale: 1, time: 0,
     chars: [], balls: [], play: null, bar: null, save: null, ask: null,
   };
   let events = [];
@@ -150,7 +155,13 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
   let lastPass = null;      // who passed to the current hitter
   let shotSeq = 0, playSeq = 0, ballSeq = 0;
   let lockUntil = { player: -1, rival: -1 };
-  let save = null, saveReadyAt = 0, slowUntilContact = false;
+  let save = null, lateSave = null, slowUntilContact = false;
+  // Seconds a side's inputs are late, learned from `at`. Whatever that side must answer gets this much longer:
+  // balls fly to it longer and its bar ends earlier, so on its own late screen everything has the normal timing.
+  // 0 for bots and for anyone who sends no `at`, so a match without lag is untouched.
+  const lead = { player: 0, rival: 0 };
+  const saveReadyAt = { player: 0, rival: 0 };
+  let shotAt = -1, lastHit = null; // when the ball last changed sides, and the touch that sent it
   let pendingRotate = null;
 
   for (const team of ['player', 'rival']) {
@@ -167,6 +178,8 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
   const teamOf = { player: state.chars.filter((c) => c.team === 'player'), rival: state.chars.filter((c) => c.team === 'rival') };
   const byId = new Map(state.chars.map((c) => [c.id, c]));
   const mainBall = () => state.balls.find((b) => b.real) || null;
+
+  const bots = { player: null, rival: null };
 
   // -------------------------------------------------------------- characters
   function setMode(c, mode, dur = 0, oneShot = false) {
@@ -264,7 +277,7 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
         if (u < 0.8) c.y = Math.max(0, T.jump[c.mode] * (1 - ((u - 0.4) / 0.4) ** 2));
       }
       if (m.shove) {
-        const u = clamp((now - m.shove.t0) / T.shoveTime, 0, 1), e = 1 - (1 - u) * (1 - u);
+        const u = clamp((now - m.shove.t0) / m.shove.dur, 0, 1), e = 1 - (1 - u) * (1 - u);
         c.x = m.shove.x0 + (m.shove.x1 - m.shove.x0) * e;
         c.z = m.shove.z0 + (m.shove.z1 - m.shove.z0) * e;
         m.vx = m.vz = 0;
@@ -279,7 +292,7 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
       if (state.phase === 'serve') vmax = Math.max(m.k.speed, T.between);
       if (state.phase === 'point' || state.phase === 'end') vmax = 0;
       if (onBall) {
-        vmax = play.dive ? Math.max(play.diveSpeed, 1) : m.k.speed * T.dash;
+        vmax = play.dive ? Math.max(play.diveSpeed, 1) : m.k.speed * T.dash * play.rush;
         const st = Math.min(d, vmax * dt);
         m.vx = d > 1e-6 ? (dx / d) * (st / dt) : 0; m.vz = d > 1e-6 ? (dz / d) * (st / dt) : 0;
       } else {
@@ -333,12 +346,12 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
   // -------------------------------------------------------------- reach
   // Seconds character c needs to be able to play ball b, and the seconds left until it must be played.
   function slack(c, b) {
-    if (!b || !b._.path || b._.dead || c.frozen) return -9;
+    if (!b || !b._.path || b._.dead || c.frozen || b._.lost) return -9;
     const tc = timeAtHeight(b._.path, T.h.dig);
     if (tc == null) return -9;
     const p = at(b._.path, tc), s = side(c.team);
     const d = Math.max(0, hyp(c.x, c.z, p.x, p.z + T.front.dig * s) - c._.k.reach);
-    const held = Math.max(0, c._.lock - now, c._.shove ? c._.shove.t0 + T.shoveTime - now : 0);
+    const held = Math.max(0, c._.lock - now, c._.shove ? c._.shove.t0 + c._.shove.dur - now : 0);
     return b._.t0 + tc - now - held - d / (c._.k.speed * T.dash) - T.reachMargin;
   }
   const isIn = (x, z) => Math.abs(x) <= T.halfW + T.lineIn && Math.abs(z) <= T.halfL + T.lineIn;
@@ -347,13 +360,13 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
   function newBall(style = 'plain') {
     const b = {
       id: 'b' + ++ballSeq, x: 0, y: 1, z: 0, vx: 0, vy: 0, vz: 0, style, visible: true, real: true, landing: null,
-      _: { path: null, t0: 0, dead: false, free: false, cross: false, hide: null, popAt: null, power: null, freeze: 0, netEnd: null, checkedNet: true, bounces: 0 },
+      _: { path: null, t0: 0, dead: false, free: false, cross: false, hide: null, popAt: null, power: null, freeze: 0, netEnd: null, checkedNet: true, lead: 0, bounces: 0 },
     };
     state.balls.push(b);
     return b;
   }
   function fly(b, path, extra) {
-    Object.assign(b._, { path, t0: now, dead: false, free: false, cross: false, hide: null, popAt: null, power: null, freeze: 0, netEnd: null, checkedNet: true, pierce: 1, serve: false, clip: false, net: false }, extra); // nothing carries over from the last flight
+    Object.assign(b._, { path, t0: now, dead: false, free: false, cross: false, hide: null, popAt: null, power: null, freeze: 0, netEnd: null, checkedNet: true, lead: 0, pierce: 1, lost: false, serve: false, clip: false, net: false }, extra); // nothing carries over from the last flight
     b.visible = true; b.style = extra && extra.style ? extra.style : 'plain';
     place(b);
   }
@@ -407,7 +420,8 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
     emit('net', { x: b.x, y: b.y, z: b.z });
     if (m.clip) {                                          // touches the tape and drops over
       const to = { x: clamp(b.x + rng.n() * 0.5, -4, 4), y: T.ballR, z: -s * rng.range(1.6, 3) };
-      fly(b, pathTo(b, to, 1.15, T.g), { cross: true, power: 'red', style: 'plain' });
+      const L = lead[other(lastTeam)];
+      fly(b, pathTo(b, to, 1.15 + L, T.g), { cross: true, power: 'red', style: 'plain', lead: L });
       shotSeq++;
       if (play) { play = null; } incoming = { team: other(lastTeam) };
       return;
@@ -486,12 +500,12 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
   }
 
   function newPlay(team, c, touch, ball, extra) {
-    play = { team, char: c, touch, ball, seq: ++playSeq, queued: null, target: null, dir: null, swipeAt: 0, stopped: null, anim: null, dive: false, runUp: false, done: false, ...extra };
+    play = { team, char: c, touch, ball, seq: ++playSeq, startAt: now, queued: null, target: null, dir: null, swipeAt: 0, rush: 1, stopped: null, anim: null, dive: false, runUp: false, done: false, ...extra };
     incoming = null;
     const p = at(ball._.path, contactAt(play) - ball._.t0);
     play.tx = p.x; play.tz = p.z;
     play.suggest = suggest(play);
-    const end = barEnd(play), dur = Math.min(T.bar.attackTime, Math.max(0.2, end - now));
+    const end = barEnd(play) - ball._.lead, dur = Math.min(T.bar.attackTime, Math.max(0.2, end - now));
     const w = T.bar.attackGreen[touch] + (outOfPosition(other(team)) ? T.bar.openBonus : 0);
     const g = [T.bar.attackMid - w / 2, T.bar.attackMid + w / 2];
     play.bar = { end, dur, green: g, white: [Math.max(0, g[0] - T.bar.white), Math.min(1, g[1] + T.bar.white)] };
@@ -506,7 +520,7 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
     }
     return sum / 6 > T.openDist;
   }
-  const markerOf = (p) => clamp(1 - (p.bar.end - now) / p.bar.dur, 0, 1);
+  const markerOf = (p, t = now) => clamp(1 - (p.bar.end - t) / p.bar.dur, 0, 1);
   function readBar(m, green, white) {
     const power = m >= green[0] && m <= green[1] ? 'green' : m >= white[0] && m <= white[1] ? 'white' : 'red';
     return { power, timing: power === 'green' ? 'perfect' : m < green[0] ? 'early' : 'late' };
@@ -531,6 +545,7 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
     c._.lock = now + Math.max(0.12, c.modeDur * 0.45);
     slowUntilContact = false;
     play = null;
+    lastHit = { team, touch: p.touch, tx: p.tx, startAt: p.startAt };
     if (p.queued === 'attack') attack(c, p, q);
     else if (p.touch >= 3) softOver(c, p, q);
     else pass(c, p, q, got);
@@ -541,7 +556,7 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
     const team = p.team, s = side(team), b = p.ball;
     let tgt = p.target && !p.target.frozen ? p.target : p.suggest && !p.suggest.frozen ? p.suggest : suggest(p);
     if (!tgt) return softOver(c, p, q);                     // nobody free to pass to
-    const dur = p.dive ? T.save.pop : T.passTime[p.touch];
+    const dur = (p.dive ? T.save.pop : T.passTime[p.touch]) + lead[team];
     const spot = spotFor(tgt, p.touch);
     const sc = p.touch === 1 ? (p.dive ? 0.5 : T.passScatter[got.power || 'soft'] * (2 - got.pierce)) : 0.12;
     spot.x = clamp(spot.x + rng.n() * sc, -4.1, 4.1);
@@ -551,7 +566,7 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
     const can = tgt._.k.speed * T.dash * Math.max(0.1, dur - hold - 0.3);
     if (far > can) { const f = can / far; spot.x = tgt.x + (spot.x - tgt.x) * f; spot.z = tgt.z + (spot.z - tgt.z) * f; }
     emit('contact', { team, charId: c.id, kind: p.dive ? 'dive' : p.touch === 1 ? 'dig' : 'set', x: q.x, y: q.y, z: q.z, power: null, timing: null, style: 'plain', touch: p.touch });
-    fly(b, pathTo(q, { x: spot.x, y: T.h.set, z: spot.z }, dur, T.g), {});
+    fly(b, pathTo(q, { x: spot.x, y: T.h.set, z: spot.z }, dur, T.g), { lead: lead[team] });
     lastPass = c;
     const room = hyp(tgt.x, tgt.z, spot.x, spot.z + T.runUp * s) / (tgt._.k.speed * T.dash) + T.runUp / (tgt._.k.speed * T.dash) + 0.2;
     newPlay(team, tgt, p.touch + 1, b, { runUp: !setting && room < dur - hold });
@@ -573,7 +588,8 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
     const x = spot.x + rng.n() * sd, depth = Math.max(0.9, Math.abs(spot.z) + rng.n() * sd * 1.15);
     const to = { x, y: T.ballR, z: -s * depth };
     const dist = hyp(from.x, from.z, to.x, to.z);
-    let D = fl * clamp(0.55 + 0.45 * (dist / 9), 0.75, 1.5);
+    const L = lead[other(team)];
+    let D = fl * clamp(0.55 + 0.45 * (dist / 9), 0.75, 1.5) + L;
     const un = Math.abs(from.z) / (Math.abs(from.z) + depth);
     const margin = T.netMargin + rng.n() * netSd;
     if (margin < T.clip) {                                   // too low: into the net, or just over the tape
@@ -588,7 +604,7 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
     let g = Math.max(opt.g ?? T.driveG, (2 * need) / (D * D * un * (1 - un)));
     if (g > T.maxG) { g = T.maxG; D = Math.sqrt((2 * need) / (g * un * (1 - un))); } // deep to just past the net: slower, not a plunge
     if (opt.apex) g = Math.max(g, gForApex(from.y, opt.apex, D));
-    fly(b, pathTo(from, to, D, g), { ...extra, cross: true, checkedNet: false });
+    fly(b, pathTo(from, to, D, g), { ...extra, cross: true, checkedNet: false, lead: L });
     return { ok: true, to, D };
   }
   function gForApex(y0, apex, D) { // up to apex and down to the ball radius in D seconds
@@ -597,6 +613,11 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
 
   function attack(c, p, q) {
     const team = p.team, b = p.ball, rd = readBar(p.stopped, p.bar.green, p.bar.white);
+    if (isTutor(team)) {                                    // slow, plain, no power
+      tutorShot(b, team, q, 'spike');
+      emit('contact', { team, charId: c.id, kind: 'attack', x: q.x, y: q.y, z: q.z, power: 'white', timing: null, style: 'plain', touch: p.touch });
+      return crossing(team);
+    }
     const passer = p.touch > 1 ? lastPass : null, combo = comboOf(passer, c);
     const pw = combo ? T.combo[combo] : T.power[c.kind];
     const spot = aimSpot(team, q, p.dir, T.depth[rd.power]);
@@ -624,7 +645,7 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
     f.real = false;
     const un = Math.abs(q.z) / (Math.abs(q.z) + best.d), lin = q.y + (T.ballR - q.y) * un;
     const g = Math.max(T.driveG, (2 * (T.netTop + T.ballR + T.netMargin - lin)) / (r.D * r.D * un * (1 - un)));
-    fly(f, pathTo(q, { x: best.x, y: T.ballR, z: -s * best.d }, r.D, g), { style: b.style, cross: true, checkedNet: false, power: b._.power, hide: b._.hide, popAt: pw.pop });
+    fly(f, pathTo(q, { x: best.x, y: T.ballR, z: -s * best.d }, r.D, g), { style: b.style, cross: true, checkedNet: false, power: b._.power, hide: b._.hide, popAt: pw.pop, lead: b._.lead });
     if (rng() < 0.5) state.balls.reverse();                  // order says nothing about which one is real
   }
   function quake(to, radius, team) {
@@ -635,13 +656,50 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
       if (d >= radius || c.frozen) continue;
       const a = d > 0.05 ? Math.atan2(c.x - to.x, c.z - to.z) : rng.range(0, 6.28);
       c._.shove = {
-        t0: now, x0: c.x, z0: c.z,
+        dur: T.shoveTime, t0: now, x0: c.x, z0: c.z,
         x1: clamp(to.x + Math.sin(a) * radius, -5, 5), z1: s * clamp((to.z + Math.cos(a) * radius) * s, 0.7, 10),
       };
     }
   }
+  // ---- the tutorial's rival. spike stays on until turned off; to and save are for its next ball over the net.
+  const want = { spike: false, to: null, save: false };
+  const isTutor = (team) => !!(bots[team] && bots[team].level.tutor);
+  function tutorShot(b, team, q, kind) {
+    const s = side(team), foes = teamOf[other(team)], easy = foes.filter((c) => !c.frozen && c !== last);
+    const home = (c) => { const h = basePos(c); return { x: h.x * 0.95, z: -s * (isFront(c) ? 3 : 6.3) }; }; // where they stand to receive
+    let spot = null, save = false;
+    if (want.save) {                                        // the widest gap that still has somebody close enough to dive
+      let bv = -1;
+      for (let x = -3.6; x <= 3.6; x += 0.4) for (let d = 2.4; d <= 8; d += 0.4) {
+        const v = foes.reduce((m, c) => Math.min(m, hyp(c.x, c.z, x, -s * d), hyp(home(c).x, home(c).z, x, -s * d)), 9);
+        if (v > bv && v < T.save.range - 0.5) { bv = v; spot = { x, z: -s * d }; }
+      }
+      save = true;
+    } else {
+      const c = foes.find((f) => f.id === want.to) || easy[Math.floor(rng() * easy.length)] || foes[0];
+      spot = kind === 'spike' && want.to !== c.id ? { x: clamp(q.x, -3.6, 3.6), z: -s * 6.2 } : home(c); // a spike goes straight on, into the hands of a blocker
+    }
+    const D = (save ? T.tutor.save : T.tutor[kind]) + lead[other(team)], to = { x: spot.x, y: T.ballR, z: spot.z };
+    const un = Math.abs(q.z) / (Math.abs(q.z) + Math.abs(to.z)), lin = q.y + (to.y - q.y) * un;
+    const g = Math.max(kind === 'spike' ? 2 : 6.5, (2 * (T.netTop + T.ballR + T.tutor.margin - lin)) / (D * D * un * (1 - un)));
+    fly(b, pathTo(q, to, D, g), { cross: true, checkedNet: false, power: kind === 'spike' ? 'white' : 'soft', pierce: T.tutor.pierce, lost: save, serve: kind === 'serve', lead: lead[other(team)] });
+    want.to = null; want.save = false;
+  }
+  function tutor(o = {}) {                                  // true if the rival is a tutor
+    if (!isTutor('rival') || !o) return false;
+    if ('spike' in o) want.spike = !!o.spike;
+    if ('to' in o) want.to = byId.has(o.to) ? o.to : null;
+    if ('save' in o) want.save = !!o.save;
+    return true;
+  }
+
   function softOver(c, p, q) {
     const team = p.team, b = p.ball, s = side(team);
+    if (isTutor(team)) {
+      tutorShot(b, team, q, 'soft');
+      emit('contact', { team, charId: c.id, kind: 'attack', x: q.x, y: q.y, z: q.z, power: null, timing: null, style: 'plain', touch: p.touch });
+      return crossing(team);
+    }
     let spot = null, room = -1;                             // a free place: whoever only taps still plays sensibly
     for (let i = 0; i < 4; i++) {
       const o = { x: rng.range(-3.2, 3.2), z: -s * rng.range(T.depth.soft - 1.5, T.depth.soft + 1.5) };
@@ -652,7 +710,7 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
     emit('contact', { team, charId: c.id, kind: 'attack', x: q.x, y: q.y, z: q.z, power: null, timing: null, style: 'plain', touch: p.touch });
     crossing(team);
   }
-  function crossing(team) { shotSeq++; play = null; lastPass = null; incoming = { team: other(team) }; }
+  function crossing(team) { shotSeq++; shotAt = now; play = null; lastPass = null; incoming = { team: other(team) }; }
 
   // -------------------------------------------------------------- block
   function checkBlock(b) {
@@ -670,30 +728,31 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
     emit('contact', { team: def, charId: best.c.id, kind: 'block', x: b.x, y: b.y, z: b.z, power: null, timing: stuff ? 'perfect' : now < best.c._.peakAt ? 'late' : 'early', style: 'plain', touch: 0 });
     if (!b.real) { popFake(b); return true; }
     dropFakes();
-    lastTeam = def; lastPass = null; play = null; shotSeq++;
+    lastTeam = def; lastPass = null; play = null; shotSeq++; shotAt = now;
     const s = side(def);
     if (stuff) {
       const to = { x: clamp(b.x + rng.n() * 0.9, -4.8, 4.8), y: T.ballR, z: -s * rng.range(1.4, 3.8) };
-      fly(b, pathTo({ x: b.x, y: b.y, z: -s * 0.1 }, to, T.block.stuffTime, T.g), { cross: true, power: 'white' });
+      fly(b, pathTo({ x: b.x, y: b.y, z: -s * 0.1 }, to, T.block.stuffTime + lead[other(def)], T.g), { cross: true, power: 'white', lead: lead[other(def)] });
       incoming = { team: other(def) };
     } else {
       const to = { x: clamp(b.x + rng.n() * 1.1, -4.9, 4.9), y: T.ballR, z: s * rng.range(3, 6.6) };
-      fly(b, pathTo({ x: b.x, y: b.y, z: s * 0.1 }, to, T.block.slowTime, T.g), { cross: true, power: 'soft' });
+      fly(b, pathTo({ x: b.x, y: b.y, z: s * 0.1 }, to, T.block.slowTime + lead[def], T.g), { cross: true, power: 'soft', lead: lead[def] });
       last = null;                                          // the blocker may play it next
       incoming = { team: def };
     }
     return true;
   }
   function canBlock(team) { return state.phase === 'rally' && play && play.team !== team && play.touch >= 2; }
-  function jumpBlock(c) {
+  // at = when the player tapped, as they saw it: the hands are judged from then, the jump is drawn from now
+  function jumpBlock(c, hx, at) {
     const one = (k, x) => {
-      setMode(k, 'block', T.dur.block, true);
-      k._.peakAt = now + T.dur.block * 0.4;
-      k._.lock = now + T.dur.block * 0.85;
+      setMode(k, 'block', at === now ? T.dur.block : Math.max(0.3, T.dur.block - (now - at) / 0.4), true);
+      k._.peakAt = at + T.dur.block * 0.4;
+      k._.lock = at + T.dur.block * 0.85;
       k._.vx = k._.vz = 0;
-      k._.shove = { t0: now, x0: k.x, z0: k.z, x1: k.x + clamp(x - k.x, -T.block.slide, T.block.slide) * 0.6, z1: side(k.team) * 0.85 }; // lines up while going up
+      const x1 = k.x + clamp(x - k.x, -T.block.slide, T.block.slide) * 0.6, z1 = side(k.team) * 0.85; // lines up while going up
+      k._.shove = { t0: now, x0: k.x, z0: k.z, x1, z1, dur: at === now ? T.shoveTime : Math.max(hyp(k.x, k.z, x1, z1) / 9, Math.min(T.shoveTime, k._.peakAt - now)) };
     };
-    const hx = play.tx;
     one(c, hx);
     const mate = teamOf[c.team].filter((k) => k !== c && isFront(k) && !k.frozen && now >= k._.lock && Math.abs(k.x - c.x) < T.block.join)
       .sort((a, b) => Math.abs(a.x - c.x) - Math.abs(b.x - c.x))[0];
@@ -703,7 +762,7 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
   // -------------------------------------------------------------- serve
   function beginServe() {
     state.phase = 'serve'; phaseT = 0;
-    play = null; incoming = null; last = null; lastPass = null; save = null; slowUntilContact = false;
+    play = null; incoming = null; last = null; lastPass = null; save = null; lateSave = null; slowUntilContact = false;
     for (const c of state.chars) { c.frozen = 0; c._.lock = -1; c._.oneShot = false; c._.shove = null; }
     if (pendingRotate) {
       for (const c of teamOf[pendingRotate]) c.pos = ROTATE[c.pos];
@@ -746,14 +805,15 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
     serveS = null;
     state.phase = 'rally'; phaseT = 0;
     last = c; lastTeam = S.team;
-    launch(b, S.team, to, spot, T.serveFly[rd.power] * 0.82, T.serveNetSd[rd.power], T.serveScatter[rd.power], { style: 'plain', power: rd.power === 'green' ? 'white' : 'soft', serve: true });
+    if (isTutor(S.team)) tutorShot(b, S.team, to, 'serve');
+    else launch(b, S.team, to, spot, T.serveFly[rd.power] * 0.82, T.serveNetSd[rd.power], T.serveScatter[rd.power], { style: 'plain', power: rd.power === 'green' ? 'white' : 'soft', serve: true });
     emit('contact', { team: S.team, charId: c.id, kind: 'serve', x: to.x, y: to.y, z: to.z, power: rd.power, timing: rd.timing, style: 'plain', touch: 0 });
     crossing(S.team);
   }
   const SERVE_GREEN = [T.bar.serveMid - T.bar.serveGreen / 2, T.bar.serveMid + T.bar.serveGreen / 2];
   const SERVE_WHITE = [SERVE_GREEN[0] - T.bar.serveWhite, SERVE_GREEN[1] + T.bar.serveWhite];
-  function serveMarker() {
-    const u = ((now - serveS.readyAt) / T.bar.servePeriod) % 1;
+  function serveMarker(t = now) {
+    const u = ((Math.max(t, serveS.readyAt) - serveS.readyAt) / T.bar.servePeriod) % 1;
     return u < 0.5 ? u * 2 : 2 - u * 2;
   }
 
@@ -762,7 +822,7 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
     state.score[team]++;
     emit('point', { team, reason });
     if (state.serving !== team) { pendingRotate = team; state.serving = team; }
-    play = null; incoming = null; save = null; serveS = null; slowUntilContact = false;
+    play = null; incoming = null; save = null; lateSave = null; serveS = null; slowUntilContact = false;
     for (const c of state.chars) {
       c.frozen = 0; c._.shove = null; c._.vx = c._.vz = 0;
       c._.oneShot = false;
@@ -773,44 +833,73 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
     else state.phase = 'point';
   }
 
-  // -------------------------------------------------------------- epic save (player side)
+  // -------------------------------------------------------------- epic save (people only: a bot rival has none)
   function checkSave() {
-    if (save || play || !incoming || incoming.team !== 'player' || now < saveReadyAt) return;
+    if (save || play || !incoming) return;
+    const team = incoming.team;
     const b = mainBall();
+    if ((team === 'rival' && bots.rival) || (now < saveReadyAt[team] && !(b && b._.lost))) return;
     if (!b || !b._.path || b._.dead || b._.netEnd != null) return;
     const e = at(b._.path, b._.path.D), left = b._.t0 + b._.path.D - now;
-    if (e.z <= 0 || !isIn(e.x, e.z) || left > T.save.trigger || left < 0.2) return;
-    if (teamOf.player.some((c) => c !== last && slack(c, b) >= 0)) return;
-    const c = saver(e);
+    if (e.z * side(team) <= 0 || !isIn(e.x, e.z) || left > T.save.trigger || left < 0.2) return;
+    if (teamOf[team].some((c) => c !== last && slack(c, b) >= 0)) return;
+    const c = saver(team, e);
     if (!c) return;
-    save = { left: T.save.window, ball: b };
-    saveReadyAt = now + T.save.cooldown;
-    emit('saveStart', {});
+    save = { team, left: T.save.window + lead[team], ball: b };
+    saveReadyAt[team] = now + T.save.cooldown;
+    emit('saveStart', { team });
   }
-  function saver(e) {
-    return teamOf.player.filter((c) => c !== last && !c.frozen && c.y < 0.1 && hyp(c.x, c.z, e.x, e.z) < T.save.range)
+  function saver(team, e) {
+    return teamOf[team].filter((c) => c !== last && !c.frozen && c.y < 0.1 && hyp(c.x, c.z, e.x, e.z) < T.save.range)
       .sort((a, b) => hyp(a.x, a.z, e.x, e.z) - hyp(b.x, b.z, e.x, e.z))[0] || null;
+  }
+  function doSave(S) {
+    const team = S.team, b = S.ball, e = at(b._.path, b._.path.D), c = saver(team, e);
+    const left = b._.t0 + b._.path.D - 0.02 - now;
+    if (!c || left < 0.05 || hyp(c.x, c.z, e.x, e.z) / (left - 0.02) > T.lag.dive) return 'idle';
+    save = null; lateSave = null; slowUntilContact = true;
+    c._.lock = -1;
+    newPlay(team, c, 1, b, { dive: true });
+    const sp = standSpot(play);
+    play.diveSpeed = hyp(c.x, c.z, sp.x, sp.z) / Math.max(0.05, left - 0.02);
+    return 'save';
   }
 
   // -------------------------------------------------------------- input, the same for people and bots
-  function refuse(c, reason) { if (c.team === 'player') emit('refused', { charId: c.id, reason }); return reason === 'twice' ? 'far' : reason; }
+  // seenAt = the state.time the sender was looking at. It decides what they were answering (a tap meant as a block must not
+  // become a pick because it arrived after the hit) and where the marker was. Without lag seenAt = now and nothing changes.
+  function seen(team, t) {
+    if (!Number.isFinite(t)) return now;
+    const back = clamp(now - t, 0, T.lag.max);
+    lead[team] = lead[team] ? lead[team] + (back - lead[team]) * T.lag.learn : back;
+    return now - back;
+  }
+  function refuse(c, reason) { if (c.team === 'player' || !bots.rival) emit('refused', { team: c.team, charId: c.id, reason }); return reason === 'twice' ? 'far' : reason; }
 
-  function doTap(team, charId) {
+  function doTap(team, charId, seenAt = now) {
     const c = byId.get(charId);
     if (!c || c.team !== team || state.phase !== 'rally' || save) return 'idle';
     if (incoming && incoming.team === team) {
+      if (seenAt < shotAt - 0.002) {                                // they had not seen the hit yet: a block tap, or nothing
+        const b = mainBall(), h = lastHit;
+        if (!h || h.team === team || h.touch < 2 || seenAt < h.startAt || !isFront(c) || b._.checkedNet) return 'idle';
+        if (c.frozen || now < c._.lock || modeBusy(c)) return 'idle';
+        jumpBlock(c, h.tx, seenAt);
+        return 'block';
+      }
       if (now < lockUntil[team]) return refuse(c, 'locked');
       if (c.frozen) return refuse(c, 'frozen');
       if (c === last) return refuse(c, 'twice');
       let best = null, bs = 0;
-      for (const b of state.balls) { const v = slack(c, b); if (v >= bs) { bs = v; best = b; } }
-      if (!best) { lockUntil[team] = now + T.lockTime; return refuse(c, 'far'); }
-      newPlay(team, c, 1, best);
+      for (const b of state.balls) { const v = slack(c, b) - b._.lead + (now - seenAt); if (v >= bs) { bs = v; best = b; } }
+      const rush = best ? rushFor(c, best) : 1;
+      if (!best || rush > T.lag.rush) { lockUntil[team] = now + T.lockTime; return refuse(c, 'far'); }
+      newPlay(team, c, 1, best, { rush });
       c._.lock = -1;
       return 'receive';
     }
     if (play && play.team === team) {
-      if (c === play.char || play.touch >= 3) return 'idle';
+      if (c === play.char || play.touch >= 3 || (play.touch > 1 && seenAt < play.startAt)) return 'idle';
       if (c.frozen) return refuse(c, 'frozen');
       play.queued = 'pass'; play.target = c; play.stopped = null; play.dir = null;
       return 'pass';
@@ -818,37 +907,36 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
     if (canBlock(team) && isFront(c)) {
       if (c.frozen) return refuse(c, 'frozen');
       if (now < c._.lock || modeBusy(c)) return 'idle';
-      jumpBlock(c);
+      jumpBlock(c, play.tx, seenAt);
       return 'block';
     }
     return 'idle';
   }
 
-  function doSwipe(team, dir, forced = null) {
-    const n = len(dir.x, dir.z);
-    if (!(n > 0)) return 'idle';
+  function rushFor(c, b) {                                  // 1 unless the tap travelled too long for a normal run
+    if (slack(c, b) >= 0) return 1;
+    const tc = timeAtHeight(b._.path, T.h.dig), p = at(b._.path, tc), left = b._.t0 + tc - now - T.reachMargin;
+    const d = Math.max(0, hyp(c.x, c.z, p.x, p.z + T.front.dig * side(c.team)) - c._.k.reach);
+    return left < 0.06 || now < c._.lock ? Infinity : Math.max(1, d / (left * c._.k.speed * T.dash));
+  }
+
+  function doSwipe(team, dir, forced = null, seenAt = now) {
+    const n = dir ? len(dir.x, dir.z) : 0;
+    if (!(n > 0 && n < Infinity)) return 'idle';
     const d = { x: dir.x / n, z: dir.z / n };
     if (state.phase === 'serve' && serveS && serveS.team === team && serveS.ready && serveS.contactAt == null) {
-      serveS.stopped = forced ?? serveMarker(); serveS.dir = d;
+      serveS.stopped = forced ?? serveMarker(seenAt); serveS.dir = d;
       serveS.toss = T.dur.serve * 0.4; serveS.contactAt = now + serveS.toss;
       const b = mainBall(); serveS.from = { x: b.x, y: b.y, z: b.z };
       setMode(serveS.char, 'serve', T.dur.serve, true);
       return 'serve';
     }
     if (state.phase !== 'rally') return 'idle';
-    if (save && team === 'player') {
-      const b = save.ball, e = at(b._.path, b._.path.D), c = saver(e);
-      if (!c) return 'idle';
-      save = null; slowUntilContact = true;
-      c._.lock = -1;
-      const left = b._.t0 + b._.path.D - 0.02 - now;
-      newPlay('player', c, 1, b, { dive: true });
-      const sp = standSpot(play);
-      play.diveSpeed = hyp(c.x, c.z, sp.x, sp.z) / Math.max(0.05, left - 0.02);
-      return 'save';
-    }
+    if (save) return save.team === team ? doSave(save) : 'idle';
+    if (lateSave && lateSave.team === team && seenAt < lateSave.until && !play) return doSave(lateSave); // sent in time, arrived late
     if (play && play.team === team && !play.dive) {
-      if (play.stopped == null) { play.stopped = markerOf(play); play.swipeAt = now; } // a second swipe only changes the aim
+      if (play.touch > 1 && seenAt < play.startAt) return 'idle'; // meant for the touch before
+      if (play.stopped == null) { play.stopped = markerOf(play, seenAt); play.swipeAt = now; } // a second swipe only changes the aim
       play.queued = 'attack'; play.dir = d; play.target = null;
       return 'attack';
     }
@@ -858,43 +946,53 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
   // -------------------------------------------------------------- public view
   function publishPlay() {                                  // the part bots need on every tick
     state.time = now;
-    state.play = play ? {
+    state.play = playInfo();
+  }
+  const playInfo = () => (play ? {
       team: play.team, charId: play.char.id, touch: play.touch, contactIn: Math.max(0, contactAt(play) - now),
       suggestId: play.suggest ? play.suggest.id : null, queued: play.queued, targetId: play.target ? play.target.id : null,
-    } : null;
+  } : null);
+  function barOf(team) {
+    if (serveS && serveS.team === team && serveS.ready) {
+      return { kind: 'serve', charId: serveS.char.id, marker: serveS.stopped ?? serveMarker(), white: SERVE_WHITE, green: SERVE_GREEN, stopped: serveS.stopped != null };
+    }
+    if (play && play.team === team && !play.dive && (play.stopped != null || play.bar.end - now <= play.bar.dur)) {
+      return { kind: 'attack', charId: play.char.id, marker: play.stopped ?? markerOf(play), white: play.bar.white, green: play.bar.green, stopped: play.stopped != null };
+    }
+    return null;
+  }
+  function askOf(team) {
+    if (save) return save.team === team ? 'save' : null;
+    if (serveS) return serveS.team === team && serveS.ready && serveS.contactAt == null ? 'serve' : null;
+    if (state.phase !== 'rally') return null;
+    if (incoming && incoming.team === team) return 'receive';
+    if (play && play.team === team) return 'play';
+    return canBlock(team) ? 'block' : null;
+  }
+  const saveOf = (team) => (save && save.team === team ? { left: save.left } : null);
+  function statusOf(c) {
+    if (c.frozen) return 'frozen';
+    if (serveS && serveS.char === c) return 'serve';
+    if (incoming && incoming.team === c.team && state.phase === 'rally') return c !== last && state.balls.some((b) => slack(c, b) >= b._.lead) ? 'go' : 'far';
+    if (play && play.char === c) return 'onit';
+    if (play && play.team === c.team && (play.target || play.suggest) === c && play.queued !== 'attack') return 'next';
+    return canBlock(c.team) && isFront(c) && now >= c._.lock ? 'block' : 'idle';
   }
   function publish() {
     publishPlay();
-    state.bar = null;
-    if (serveS && serveS.team === 'player' && serveS.ready) {
-      state.bar = { kind: 'serve', charId: serveS.char.id, marker: serveS.stopped ?? serveMarker(), white: SERVE_WHITE, green: SERVE_GREEN, stopped: serveS.stopped != null };
-    } else if (play && play.team === 'player' && !play.dive && (play.stopped != null || play.bar.end - now <= play.bar.dur)) {
-      state.bar = { kind: 'attack', charId: play.char.id, marker: play.stopped ?? markerOf(play), white: play.bar.white, green: play.bar.green, stopped: play.stopped != null };
-    }
-    state.save = save ? { left: save.left } : null;
-    let ask = null;
-    if (save) ask = 'save';
-    else if (serveS) ask = serveS.team === 'player' && serveS.ready && serveS.contactAt == null ? 'serve' : null;
-    else if (state.phase === 'rally') {
-      if (incoming && incoming.team === 'player') ask = 'receive';
-      else if (play && play.team === 'player') ask = 'play';
-      else if (canBlock('player')) ask = 'block';
-    }
-    state.ask = ask;
-    for (const c of state.chars) {
-      let st = 'idle';
-      if (c.frozen) st = 'frozen';
-      else if (serveS && serveS.char === c) st = 'serve';
-      else if (incoming && incoming.team === c.team && state.phase === 'rally') st = c !== last && state.balls.some((b) => slack(c, b) >= 0) ? 'go' : 'far';
-      else if (play && play.char === c) st = 'onit';
-      else if (play && play.team === c.team && (play.target || play.suggest) === c && play.queued !== 'attack') st = 'next';
-      else if (canBlock(c.team) && isFront(c) && now >= c._.lock) st = 'block';
-      c.status = st;
-    }
+    state.bar = barOf('player'); state.save = saveOf('player'); state.ask = askOf('player');
+    for (const c of state.chars) c.status = statusOf(c);
+  }
+  // One side's view. What the other side has queued stays hidden: no pass target, no "attack is coming".
+  function viewOf(team) {
+    const p = playInfo(), status = {};
+    if (p && p.team !== team) { p.queued = null; p.targetId = null; p.contactIn = Math.max(0, barEnd(play) - now); }
+    for (const c of state.chars) { const st = statusOf(c); status[c.id] = c.team !== team && st === 'next' ? 'idle' : st; }
+    return { ask: askOf(team), bar: barOf(team), save: saveOf(team), play: p, status };
   }
 
   // What a bot may look at. Everything else it knows comes from state, like a person.
-  const view = {
+  const botView = {
     state, T, side, isFront, comboOf,
     get now() { return now; },
     get shotSeq() { return shotSeq; },
@@ -906,7 +1004,8 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
     get marker() { return play ? markerOf(play) : 0; },
     get bar() { return play ? play.bar : null; },
     canJump: (c) => canBlock(c.team) && isFront(c) && !c.frozen && now >= c._.lock && !modeBusy(c),
-    get saving() { return !!save; },
+    get wantSpike() { return want.spike; },
+    get savingTeam() { return save ? save.team : null; },
     team: (t) => teamOf[t],
     char: (id) => byId.get(id),
     slack,
@@ -917,9 +1016,14 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
     aimSpot,
     tap: doTap, swipe: doSwipe,
   };
-  const bots = [];
-  if (playerBot) bots.push(createBot(playerBot, 'player', makeRng(seed * 104729 + 3)));
-  if (rivalBot) bots.push(createBot(rivalBot, 'rival', makeRng(seed * 15485863 + 5)));
+  if (playerBot) bots.player = createBot(playerBot, 'player', makeRng(seed * 104729 + 3));
+  if (rivalBot) bots.rival = createBot(rivalBot, 'rival', makeRng(seed * 15485863 + 5));
+  let botCount = 0;
+  function setBot(team, level) {                            // at any time; what is already queued stays
+    if (bots[team] === undefined) return;
+    lead[team] = 0;
+    bots[team] = level ? createBot(level, team, makeRng(seed * 32452843 + 7 * ++botCount + (team === 'player' ? 0 : 3))) : null;
+  }
 
   // -------------------------------------------------------------- clock
   function tick(h) {
@@ -928,8 +1032,12 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
     state.timeScale = scale;
     const dt = h * scale;
     now += dt; phaseT += dt;
-    if (save) { save.left -= h; if (save.left <= 0) save = null; }
-    if (bots.length) { publishPlay(); for (const b of bots) b.update(view, dt); }
+    if (save) { save.left -= h; if (save.left <= 0) { lateSave = { ...save, until: now }; save = null; } }
+    if (bots.player || bots.rival) {
+      publishPlay();
+      if (bots.player) bots.player.update(botView, dt);
+      if (bots.rival) bots.rival.update(botView, dt);
+    }
     if (state.phase === 'serve') updateServe();
     prepareContact();
     moveChars(dt);
@@ -960,8 +1068,13 @@ export function createMatch({ seed = 1, firstTo = T.firstTo, playerBot = null, r
       const out = events; events = [];
       return out;
     },
-    tap(charId) { const r = doTap('player', charId); publish(); return r; },
-    swipe(dir) { const r = doSwipe('player', dir); publish(); return r; },
+    tap: (charId) => match.tapAs('player', charId),
+    swipe: (dir) => match.swipeAs('player', dir),
+    view: viewOf,
+    tapAs(team, charId, { at: t } = {}) { const r = doTap(team, charId, seen(team, t)); publish(); return r; },
+    swipeAs(team, dir, { at: t } = {}) { const r = doSwipe(team, dir, null, seen(team, t)); publish(); return r; },
+    setBot,
+    tutor,
   };
   publish();
   return match;

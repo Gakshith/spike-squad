@@ -20,6 +20,8 @@ export const COURT = { halfW: 4.5, halfL: 9, netTop: 2.4, attackZ: 3 };
 const BLUE = 0x3b82f6;
 const CORAL = 0xff5a5f;
 const SUN = { x: -12, y: 17, z: 8 };         // light direction, also used to bake the net's shadow
+const HEMI_ONLY = 1.5;                       // hemisphere strength when there is no sky environment
+const GRASS = '#458b36';                      // the one green: court, free zone and lawn
 const LINE = 0.13;                           // painted line width (real: 0.05), so it reads on a phone
 const FIELD = { hw: 6.45, hl: 12.3 };        // grass incl. free zone: 1.95 beside, 3.3 behind the court
 const PLINTH_H = 0.12;
@@ -279,72 +281,50 @@ function courtCanvas() {
   const sx = W / (2 * FIELD.hw), sz = H / (2 * FIELD.hl);
   const X = (x) => (x + FIELD.hw) * sx, Z = (z) => (z + FIELD.hl) * sz;
   const R = rng(7);
-  g.fillStyle = '#47913a';
+  g.fillStyle = GRASS;
   g.fillRect(0, 0, W, H);
-  // Large soft colour patches.
-  for (let i = 0; i < 46; i++) {
-    const x = R() * W, y = R() * H, rad = 120 + R() * 320;
-    const cols = ['92,150,45', '45,112,40', '108,158,58', '55,128,52'];
+  // One green everywhere. Soft variation and the mowing pattern stay within a few percent of it and
+  // keep its hue, so they read as living grass and never as a second colour.
+  for (let i = 0; i < 60; i++) {
+    const x = R() * W, y = R() * H, rad = 70 + R() * 240;
     const gr = g.createRadialGradient(x, y, 0, x, y, rad);
-    const a = 0.08 + R() * 0.08, col = cols[Math.floor(R() * cols.length)];
+    const a = 0.05 + R() * 0.06, col = R() < 0.5 ? '96,164,74' : '52,126,44';
     gr.addColorStop(0, `rgba(${col},${a})`); gr.addColorStop(1, `rgba(${col},0)`);
     g.fillStyle = gr; g.fillRect(x - rad, y - rad, 2 * rad, 2 * rad);
   }
-  // Mowing: 1.5 m stripes across the court, so each attack line falls on a stripe edge; the free
-  // zone is cut the other way and a little longer, so the playing area stands out by itself.
-  const mow = (x0, y0, w, h, light, a, across) => {
-    const gr = across ? g.createLinearGradient(0, y0, 0, y0 + h) : g.createLinearGradient(x0, 0, x0 + w, 0);
-    const tint = light ? '196,232,132' : '8,46,20';
-    gr.addColorStop(0, `rgba(${tint},0)`); gr.addColorStop(0.05, `rgba(${tint},${a})`);
-    gr.addColorStop(0.95, `rgba(${tint},${a})`); gr.addColorStop(1, `rgba(${tint},0)`);
-    g.fillStyle = gr; g.fillRect(x0, y0, w, h);
-    const pal = light ? ['rgba(160,205,105,0.16)', 'rgba(95,155,62,0.15)'] : ['rgba(35,92,32,0.17)', 'rgba(92,150,66,0.13)'];
-    const lean = light ? -0.32 : 0.32, n = (w * h) / 260;
-    g.lineWidth = 1.2; g.lineCap = 'round';
-    for (const col of pal) {
-      g.strokeStyle = col; g.beginPath();
-      for (let i = 0; i < n; i++) {
-        const x = x0 + R() * w, y = y0 + R() * h, len = 4 + R() * 7, a2 = lean + (R() - 0.5) * 0.5;
-        g.moveTo(x, y); g.lineTo(x + Math.sin(a2) * len, y + Math.cos(a2) * len);
-      }
-      g.stroke();
+  const cw = COURT.halfW, cl = COURT.halfL, stripe = 1.5 * sz;
+  for (let y = Z(0) - 9 * stripe, k = 0; y < H; y += stripe, k++) {
+    const gr = g.createLinearGradient(0, y, 0, y + stripe), tint = k % 2 ? '132,196,102' : '30,98,34';
+    gr.addColorStop(0, `rgba(${tint},0)`); gr.addColorStop(0.12, `rgba(${tint},0.085)`);
+    gr.addColorStop(0.88, `rgba(${tint},0.085)`); gr.addColorStop(1, `rgba(${tint},0)`);
+    g.fillStyle = gr; g.fillRect(0, y, W, stripe);
+  }
+  // Clumps: short streaks, half lighter and half darker than the base.
+  g.lineWidth = 1.2; g.lineCap = 'round';
+  for (const col of ['rgba(122,186,92,0.15)', 'rgba(40,106,36,0.16)']) {
+    g.strokeStyle = col; g.beginPath();
+    for (let i = 0; i < 9000; i++) {
+      const x = R() * W, y = R() * H, len = 4 + R() * 7, a2 = (R() - 0.5) * 0.9;
+      g.moveTo(x, y); g.lineTo(x + Math.sin(a2) * len, y + Math.cos(a2) * len);
     }
-  };
-  const cw = COURT.halfW, cl = COURT.halfL;
-  g.fillStyle = 'rgba(18,66,38,0.36)'; g.fillRect(0, 0, W, H);                 // free zone base
-  for (let k = 0; k * 0.8 < 2 * FIELD.hw; k++) mow(X(-FIELD.hw + k * 0.8), 0, 0.8 * sx, H, k % 2 === 0, 0.05, false);
-  g.save(); g.beginPath(); g.rect(X(-cw), Z(-cl), 2 * cw * sx, 2 * cl * sz); g.clip();
-  g.fillStyle = '#4b963a'; g.globalAlpha = 0.8; g.fillRect(0, 0, W, H); g.globalAlpha = 1;
-  for (let k = -6; k < 6; k++) mow(X(-cw), Z(k * 1.5), 2 * cw * sx, 1.5 * sz, k % 2 !== 0, 0.13, true);
-  for (let i = 0; i < 40; i++) {
-    const x = R() * W, y = R() * H, rad = 60 + R() * 220;
-    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
-    const col = R() < 0.5 ? '120,160,70' : '40,110,44', a = 0.05 + R() * 0.07;
-    gr.addColorStop(0, `rgba(${col},${a})`); gr.addColorStop(1, `rgba(${col},0)`);
-    g.fillStyle = gr; g.fillRect(x - rad, y - rad, 2 * rad, 2 * rad);
+    g.stroke();
   }
-  g.restore();
-  // Wear: long dry smears along the net and behind the end lines. Never round spots where a
+  // Wear: faint paler smears along the net and behind the end lines. Never round spots where a
   // character stands: those would read as rings on the ground.
   for (const [cz, rx, rz, n] of [[-0.9, 4.2, 0.5, 60], [0.9, 4.2, 0.5, 60], [-9.9, 4.4, 0.55, 46], [9.9, 4.4, 0.55, 46]]) {
     for (let i = 0; i < n; i++) {
       const x = X(((i + R()) / n * 2 - 1) * rx), y = Z(cz + (R() + R() - 1) * rz), rad = 22 + R() * 40;
       const gr = g.createRadialGradient(x, y, 0, x, y, rad);
-      gr.addColorStop(0, `rgba(176,170,104,${0.025 + R() * 0.03})`); gr.addColorStop(1, 'rgba(176,170,104,0)');
+      gr.addColorStop(0, `rgba(122,166,82,${0.02 + R() * 0.025})`); gr.addColorStop(1, 'rgba(122,166,82,0)');
       g.fillStyle = gr; g.fillRect(x - rad, y - rad, 2 * rad, 2 * rad);
     }
   }
-  // Brighter centre, darker run-off and a soft occlusion band along the kerb.
-  g.save(); g.translate(W / 2, H / 2); g.scale(1, H / W * 0.8);
-  const cg = g.createRadialGradient(0, 0, 0, 0, 0, W * 0.62);
-  cg.addColorStop(0, 'rgba(255,250,190,0.10)'); cg.addColorStop(0.7, 'rgba(255,250,190,0.02)'); cg.addColorStop(1, 'rgba(0,40,0,0.10)');
-  g.fillStyle = cg; g.fillRect(-W, -W, 2 * W, 2 * W);
-  g.restore();
-  const e = 0.55 * sx;
+  // Soft contact shade right under the kerb.
+  const e = 0.4 * sx;
   for (const [x0, y0, x1, y1, rx, ry, rw, rh] of [
     [0, 0, e, 0, 0, 0, e, H], [W, 0, W - e, 0, W - e, 0, e, H], [0, 0, 0, e, 0, 0, W, e], [0, H, 0, H - e, 0, H - e, W, e]]) {
     const gr = g.createLinearGradient(x0, y0, x1, y1);
-    gr.addColorStop(0, 'rgba(15,45,25,0.45)'); gr.addColorStop(0.35, 'rgba(15,45,25,0.18)'); gr.addColorStop(1, 'rgba(15,45,25,0)');
+    gr.addColorStop(0, 'rgba(15,60,25,0.34)'); gr.addColorStop(0.35, 'rgba(15,60,25,0.12)'); gr.addColorStop(1, 'rgba(15,60,25,0)');
     g.fillStyle = gr; g.fillRect(rx, ry, rw, rh);
   }
   // The net's own shadow: the cords are too thin for the shadow map, so they are baked here along
@@ -458,14 +438,14 @@ function apronCanvas() {
 function meadowCanvas(size) {
   const W = 1024, c = canvas(W, W), g = c.getContext('2d');
   const k = W / size, X = (x) => W / 2 + x * k;
-  g.fillStyle = '#4a8d33';
+  g.fillStyle = GRASS;
   g.fillRect(0, 0, W, W);
   const R = rng(3);
   for (let i = 0; i < 220; i++) {
     const x = R() * W, y = R() * W, rad = 18 + R() * 70;
-    const col = R() < 0.5 ? '62,125,45' : '128,175,72';
+    const col = R() < 0.5 ? '52,126,44' : '96,164,74';
     const gr = g.createRadialGradient(x, y, 0, x, y, rad);
-    gr.addColorStop(0, `rgba(${col},0.32)`); gr.addColorStop(1, `rgba(${col},0)`);
+    gr.addColorStop(0, `rgba(${col},0.12)`); gr.addColorStop(1, `rgba(${col},0)`);
     g.fillStyle = gr; g.fillRect(x - rad, y - rad, 2 * rad, 2 * rad);
   }
   // Occlusion where the apron and pavilion meet the lawn.
@@ -485,8 +465,9 @@ function netCanvas() {
   return c;
 }
 
-// Tileable turf: thousands of overlapping blades, normalised to a mean of 0.5 so the shader can
-// use it as a pure detail multiplier over the painted court.
+// Tileable turf: thousands of overlapping blades, used as a pure detail multiplier over the painted
+// court. The shader divides by the texture's own mean (its last mip level), so grain never changes the
+// average colour. No getImageData: browsers with fingerprint protection return altered pixels from it.
 function turfCanvas() {
   const S = 512, c = canvas(S, S), g = c.getContext('2d'), R = rng(31);
   g.fillStyle = '#3c3c34'; g.fillRect(0, 0, S, S);
@@ -504,11 +485,6 @@ function turfCanvas() {
       g.stroke();
     }
   }
-  const img = g.getImageData(0, 0, S, S), d = img.data, m = [0, 0, 0];
-  for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) m[k] += d[i + k];
-  for (let k = 0; k < 3; k++) m[k] = 127.5 / (m[k] / (S * S));
-  for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) d[i + k] = Math.min(255, d[i + k] * m[k]);
-  g.putImageData(img, 0, 0);
   return c;
 }
 
@@ -573,12 +549,12 @@ function vignetteCanvas() {
   const W = 256, H = 512, c = canvas(W, H), g = c.getContext('2d');
   g.save(); g.scale(1, H / W);
   const v = g.createRadialGradient(W / 2, W / 2, W * 0.32, W / 2, W / 2, W * 0.78);
-  v.addColorStop(0, 'rgba(20,24,48,0)'); v.addColorStop(0.65, 'rgba(20,24,48,0.12)'); v.addColorStop(1, 'rgba(20,24,48,0.42)');
+  v.addColorStop(0, 'rgba(16,30,28,0)'); v.addColorStop(0.65, 'rgba(16,30,28,0.03)'); v.addColorStop(1, 'rgba(16,30,28,0.2)');
   g.fillStyle = v; g.fillRect(0, 0, W, W);
   g.restore();
   // Warm light leak on the sun side (baked stand-in for bloom).
   const l = g.createRadialGradient(0, 0, 0, 0, 0, W * 0.9);
-  l.addColorStop(0, 'rgba(255,214,150,0.30)'); l.addColorStop(0.5, 'rgba(255,214,150,0.08)'); l.addColorStop(1, 'rgba(255,214,150,0)');
+  l.addColorStop(0, 'rgba(255,232,190,0.10)'); l.addColorStop(0.5, 'rgba(255,232,190,0.03)'); l.addColorStop(1, 'rgba(255,232,190,0)');
   g.fillStyle = l; g.fillRect(0, 0, W, H);
   return c;
 }
@@ -673,10 +649,13 @@ function patch(mat, { detail = false, sway = false, instSway = false, cloud = tr
       .replace('#include <color_fragment>', `#include <color_fragment>
         ${fans ? 'diffuseColor.rgb *= vFan;' : ''}
         ${turf ? `{ // Two scales at different angles hide the tiling; paint (near white) keeps most of its cover.
+          // Kept linear in the samples: mip levels then average to the same green at any distance or
+          // pixel ratio.
           vec3 t1 = texture2D(uTurf, vWPos.xz / 1.5).rgb;
           vec3 t2 = texture2D(uTurf, vec2(vWPos.x * 0.8 - vWPos.z * 0.6, vWPos.x * 0.6 + vWPos.z * 0.8) / 3.7).rgb;
+          vec3 grain = (t1 * 0.6 + t2 * 0.4) / textureLod(uTurf, vec2(0.5), 12.0).rgb;
           float paint = smoothstep(0.3, 0.7, diffuseColor.b);
-          diffuseColor.rgb *= mix(vec3(1.0), (t1 + t2) * mix(vec3(1.0), t1 * 2.0, 0.5), ${turf.toFixed(2)} * (1.0 - 0.75 * paint));
+          diffuseColor.rgb *= mix(vec3(1.0), grain, ${turf.toFixed(2)} * (1.0 - 0.8 * paint));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.97, 0.98, 1.0), 0.55 * paint); }` : ''}
         ${detail ? `
         float mid = floor(vMat + 0.5);
@@ -708,7 +687,7 @@ function patch(mat, { detail = false, sway = false, instSway = false, cloud = tr
         ${detail ? 'if (mid == 4.0) metalnessFactor = 0.85;' : ''}`)
       .replace('#include <opaque_fragment>', `
         ${cloud ? `{ float cl = texture2D(uCloud, vWPos.xz / 42.0 + vec2(uTime * 0.011, uTime * 0.004)).r;
-                    outgoingLight *= 1.0 - 0.2 * cl; }` : ''}
+                    outgoingLight *= 1.0 - 0.05 * cl; }` : ''}
         #include <opaque_fragment>`);
   };
   mat.customProgramCacheKey = () => `arena-${detail}-${sway}-${instSway}-${cloud}-${wave}-${turf}-${fans}`;
@@ -1220,10 +1199,14 @@ export function createArena(renderer) {
   const scene = new THREE.Scene();
   scene.background = tex(skyCanvas(), 1);
   scene.fog = new THREE.Fog(0xc9dfe6, 42, 140);
+  // The sky environment is baked into a half-float target. A GPU that cannot render to one would
+  // silently give a black sky and dark, yellowish grass, so it gets a stronger hemisphere instead.
+  const ext = renderer.extensions;
+  const skyLight = ext.has('EXT_color_buffer_float') || ext.has('EXT_color_buffer_half_float');
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envTex = tex(envCanvas(), 1);
   envTex.mapping = THREE.EquirectangularReflectionMapping;
-  scene.environment = pmrem.fromEquirectangular(envTex).texture;
+  if (skyLight) scene.environment = pmrem.fromEquirectangular(envTex).texture;
   scene.environmentIntensity = 0.55;
   pmrem.dispose(); envTex.dispose();
 
@@ -1232,7 +1215,7 @@ export function createArena(renderer) {
 
   // Light: warm key sun (the one shadow map, soft VSM), cool sky + grass bounce from the
   // environment, a little hemisphere bounce, warm rim from behind.
-  scene.add(new THREE.HemisphereLight(0xbcd4ff, 0x7d9a4c, 0.35));
+  scene.add(new THREE.HemisphereLight(0xbcd4ff, 0x7d9a4c, skyLight ? 0.35 : HEMI_ONLY));
   const sun = new THREE.DirectionalLight(0xffd9a6, 3.3);
   sun.position.set(SUN.x, SUN.y, SUN.z);
   sun.castShadow = true;
@@ -1250,14 +1233,14 @@ export function createArena(renderer) {
   const meadowSize = 160;
   const meadowN = grassN.clone(); meadowN.repeat.set(meadowSize / 2.2, meadowSize / 2.2);
   const meadow = new THREE.Mesh(new THREE.PlaneGeometry(meadowSize, meadowSize),
-    patch(new THREE.MeshStandardMaterial({ map: tex(meadowCanvas(meadowSize), aniso), normalMap: meadowN, normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.95 }), { turf: 0.6 }));
+    patch(new THREE.MeshStandardMaterial({ map: tex(meadowCanvas(meadowSize), aniso), normalMap: meadowN, normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.95 }), { turf: 0.9 }));
   meadow.rotation.x = -Math.PI / 2;
   const apron = new THREE.Mesh(new THREE.PlaneGeometry(2 * APRON.hw, 2 * APRON.hl),
     patch(new THREE.MeshStandardMaterial({ map: tex(apronCanvas(), aniso), roughness: 0.88 })));
   apron.rotation.x = -Math.PI / 2; apron.position.y = 0.006;
   apron.receiveShadow = true;
   const field = new THREE.Mesh(new THREE.PlaneGeometry(2 * FIELD.hw, 2 * FIELD.hl),
-    patch(new THREE.MeshStandardMaterial({ map: tex(courtCanvas(), aniso), normalMap: grassN, normalScale: new THREE.Vector2(0.55, 0.55), roughness: 0.86 }), { turf: 0.66 }));
+    patch(new THREE.MeshStandardMaterial({ map: tex(courtCanvas(), aniso), normalMap: grassN, normalScale: new THREE.Vector2(0.55, 0.55), roughness: 0.86 }), { turf: 0.95 }));
   field.rotation.x = -Math.PI / 2; field.position.y = 0.012;
   field.receiveShadow = true;
   scene.add(meadow, apron, field);

@@ -126,3 +126,69 @@ Events, each `{ type, ... }`: `matchStart`, `serveReady {team, charId}`, `contac
 Reads `match.state` every frame, plays events, sends `tap` and `swipe`. Never changes match state. A movement under
 about 24 px or the size of a fingertip wobble counts as a tap. Character cards at the bottom show the status; tapping a card = tapping
 the character. URL flags stay: `?auto=1`, `&speed=N`, `&matches=N`, `&mute=1`, `&stub=1`, `window.SPIKE_MODEL_URLS`.
+
+# Two players (v3 addition)
+
+Two people, two phones, one match. The host's phone runs the only `match.js`; the guest's phone sends taps and swipes and draws
+what it receives. Connection: PeerJS (`vendor/peerjs.min.js`, MIT, the one allowed extra library) with its public
+broker and its default STUN/TURN. No account, no server of ours. Playing against the bot must work with no connection at all.
+
+| Files | Owner |
+| --- | --- |
+| `src/match.js`, `src/bot.js`, `tools/sim.mjs`, `docs/match-notes.md` | rules |
+| `src/net.js` (new), `src/main.js`, `src/input.js`, `src/hud.js`, `src/sound.js`, `src/ui.css`, `index.html`, `src/stubs/*`, `docs/game-notes.md` | play |
+
+## `src/match.js` additions (everything in v2 keeps working unchanged)
+
+```js
+createMatch({ playerBot: null, rivalBot: null, ... })      // two humans
+match.view(team) -> { ask, bar, save, play, status: { [charId]: status } }   // what that side may see and do, same shapes as state.*
+match.tapAs(team, charId, { at } = {})                     // same results as tap
+match.swipeAs(team, { x, z }, { at } = {})                 // same results as swipe, direction in real court space
+match.setBot(team, level | null)                           // a bot takes over a side, or hands it back, at any time
+```
+`state.ask`, `bar`, `save`, `play` and `chars[].status` stay the player side's view; `tap` and `swipe` equal `tapAs('player')` and `swipeAs('player')`.
+`at` is the `state.time` the sender was looking at. The rules judge the bar marker and block timing as of `at`, at most
+0.35 s back, so lag does not turn a green into a red. A rival who is human gets the epic save under the same limits.
+`refused`, `saveStart` and timing events carry `team`.
+
+## `src/net.js`
+
+```js
+export function hostRoom() -> room      // room.code (5 easy letters), room.link, room.on(event, fn), room.close()
+export function joinRoom(code) -> room
+export function createRemoteMatch(room) -> match   // guest side: same read interface as match.js (state, step, tap, swipe, start)
+```
+The guest always sees itself at the bottom as "You" in blue: the remote match turns the court half a turn (x and z negated, yaw + PI),
+swaps `player` and `rival`, and swaps the `p-` and `r-` ids, in state, events and inputs. `main.js` should hardly know which kind of match it has.
+
+# Tutorial (v4 addition)
+
+| Files | Owner |
+| --- | --- |
+| `src/tutorial.js`, `src/tutorial.css`, `docs/tutorial-notes.md` | tutorial (the characters session) |
+| `assets/coach/*.webp` | coach art (the models session) |
+| the few lines in `src/main.js` and `index.html` that call it | play |
+| bot level `'tutor'` in `src/bot.js` | rules |
+
+A coach, an original character, teaches the game inside a real match: `createMatch({ seed, playerBot: null, rivalBot: 'tutor', firstTo: 99 })`.
+The `tutor` bot serves and returns slowly and softly to easy places, uses no powers, never blocks, and spikes only after
+`match.tutor({ spike: true })`.
+
+```js
+export function createTutorial({ match, place, courtDirection, onDone }) -> {
+  step(dt) -> number,        // main.js multiplies the simulation time by this each frame: 0 = frozen, 0.3 = slow, 1 = normal
+  event(e),                  // every match event
+  allowTap(charId) -> bool,  // false = main.js ignores the tap, the coach reacts
+  allowSwipe(dir) -> bool,
+  acted(kind, result),       // after main.js sent a tap or swipe
+  close(),
+}
+// place(charId) -> { x, y } on screen, as main.js already has it; onDone(reason: 'finished' | 'skipped')
+```
+`main.js` keeps the simulation and input; `tutorial.js` draws only its own DOM layer and loads its own css and art on demand.
+It starts by itself the first time someone plays (remembered in `localStorage` `spikesquad.tutorial`), can be skipped at any moment, and
+can be replayed from a "How to play" button on the start screen. A friend opening an invite link goes to the match, not the tutorial,
+and sees the three-line help there.
+Coach images, transparent background, waist up, same person and light in each, 640 px tall, under 60 KB each:
+`hello.webp` `point.webp` (points to the left; CSS mirrors it) `cheer.webp` `oops.webp` `think.webp`.
