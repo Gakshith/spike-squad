@@ -6,12 +6,13 @@ import numpy as np
 from mathutils import Vector, Quaternion, Matrix
 
 EXPECT_BONES = 22
-EXPECT_CLIPS = {'idle', 'run', 'hit', 'cheer', 'sad', 'ready', 'dig', 'set', 'spike', 'serve', 'serveHold', 'block', 'dive'}
+EXPECT_CLIPS = {'idle', 'run', 'hit', 'cheer', 'sad', 'ready', 'dig', 'set', 'spike', 'serve', 'serveHold', 'block', 'dive', 'call', 'miss'}
 VOLLEY = {  # clip -> frames, view yaw
     'ready': ([0, 9, 18, 27], 60), 'serveHold': ([0, 12, 24, 36], 40),
     'dig': ([0, 2, 4, 6, 8, 11, 15, 20], 65), 'set': ([0, 2, 4, 6, 8, 11, 15, 20], 65),
     'spike': ([0, 4, 7, 10, 11, 12, 14, 16, 21, 26], 65), 'serve': ([0, 3, 6, 8, 10, 12, 14, 16, 20, 26], 65),
-    'block': ([0, 4, 7, 10, 12, 15, 18, 22, 26], 65), 'dive': ([0, 2, 4, 6, 8, 10, 12, 16, 21, 25, 30], 65)}
+    'block': ([0, 4, 7, 10, 12, 15, 18, 22, 26], 65), 'dive': ([0, 2, 4, 6, 8, 10, 12, 16, 21, 25, 30], 65),
+    'call': ([0, 7, 15, 22], 40), 'miss': ([0, 3, 6, 9, 14, 19, 24, 30], 30)}
 TW, TH = 340, 440
 
 
@@ -237,7 +238,7 @@ def main():
     sc.render.resolution_x = 110; sc.render.resolution_y = 110
     tiles = []
     for nm, fr in (('idle', 0), ('run', 4), ('hit', 7), ('cheer', 13), ('sad', 30),
-                   ('ready', 0), ('dig', 8), ('set', 8), ('spike', 12), ('serve', 12), ('block', 12), ('dive', 12)):
+                   ('ready', 0), ('dig', 8), ('set', 8), ('spike', 12), ('serve', 12), ('block', 12), ('dive', 12), ('call', 7), ('miss', 10)):
         act = acts.get(nm)
         if not act: continue
         clear_anim(arm); set_action(arm, act); sc.frame_set(fr)

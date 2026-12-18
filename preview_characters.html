@@ -28,6 +28,113 @@
 <nav id="nav"></nav>
 <div id="ports"></div>
 <script type="module">
+// view=feel: every controls-v2 piece on the real arena, seen from the game camera. scene = pass | spike | serve | landing | charge
+// No lines anywhere: the aim is told by the characters (lit, turned, wound up, calling) and one small white circle.
+window.__feel = async () => {
+  const THREE = await import('./vendor/three.module.js');
+  const { createCharacter, createBall, createFx, MODEL_OPTIONS } = await import('./src/characters.js');
+  const { createArena } = await import('./src/arena.js');
+  const q = new URLSearchParams(location.search), SCENE = q.get('scene') || 'pass', PAUSE = q.has('pause') ? +q.get('pause') : Infinity;
+  MODEL_OPTIONS.enabled = q.get('glb') !== '0';
+  document.body.classList.add('feel');
+  const nav = document.getElementById('nav');
+  for (const s of ['pass', 'spike', 'serve', 'landing', 'charge']) { const a = document.createElement('a'); a.textContent = s; a.href = '?view=feel&scene=' + s; if (s === SCENE) a.className = 'on'; nav.append(a); }
+  for (const [t, h] of [['call + miss', '?view=modes&modes=call,miss,ready&side=40&u=0.42&pause=1.2'], ['hits', '?view=modes&modes=set,spike,block,cheer&side=40&u=0.4&pause=1.2']]) { const a = document.createElement('a'); a.textContent = t; a.href = h; nav.append(a); }
+
+  const canvas = document.getElementById('c');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+  const arena = createArena(renderer), { scene, camera } = arena;
+  const fit = () => { renderer.setSize(innerWidth, innerHeight, false); arena.resize(innerWidth, innerHeight, { top: 64, bottom: 64 }); };
+  addEventListener('resize', fit); fit();
+  const fx = createFx(scene);
+
+  const POS = { ember: [-3, 2], milo: [0, 2], boulder: [3, 2], wisp: [3, 6.8], glace: [0, 7.2], mirage: [-3, 6.8] };
+  const chars = {};
+  for (const team of ['player', 'rival']) for (const [k, [x, z]] of Object.entries(POS)) {
+    const c = createCharacter(k, team), s = team === 'player' ? 1 : -1;
+    c.group.position.set(x * s, 0, z * s); c.group.rotation.y = team === 'player' ? Math.PI : 0; c.setMode('ready');
+    scene.add(c.group); chars[team[0] + '-' + k] = c;
+  }
+  const P = (id) => chars[id].group.position;
+  const hands = (id, y = 1.05, f = 0.45) => { const g = chars[id].group; return { x: g.position.x + Math.sin(g.rotation.y) * f, y, z: g.position.z + Math.cos(g.rotation.y) * f }; };
+  const yawTo = (from, to) => Math.atan2(to.x - from.x, to.z - from.z);
+  const lands = [fx.createLanding(), fx.createLanding(), fx.createLanding()];
+  const balls = Array.from({ length: 5 }, () => { const b = createBall(); b.group.visible = false; scene.add(b.group); return { b, sh: fx.createShadow() }; });
+  balls.forEach((o) => { o.sh.group.visible = false; });
+  const label = document.getElementById('info');
+  const say = (t) => { label.textContent = SCENE + ' · ' + t; };
+  const arc = (a, b, k, lift) => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k + 4 * lift * k * (1 - k), z: a.z + (b.z - a.z) * k });
+  const showBall = (i, p, charge, vel) => { const o = balls[i]; o.b.group.visible = true; o.sh.group.visible = true; o.b.group.position.set(p.x, p.y, p.z); o.b.setCharge(charge); o.sh.set(p.x, p.z, p.y); return o.b; };
+
+  let t = 0, last = 0;
+  function step(dt) {
+    t += dt;
+    const c = (x) => t % x;
+    for (const o of balls) { o.b.group.visible = false; o.sh.group.visible = false; }
+    if (SCENE === 'pass') {                // Wisp has the ball; the drag picks Milo, then Mirage; let go = set to Mirage
+      const T = c(4.6), hit = 'p-wisp', from = hands(hit, 1.0, 0.5);
+      const to = T < 2.0 ? 'p-milo' : 'p-mirage', target = hands(to, 2.0, 0.25), dragging = T > 0.5 && T < 3.1, done = T >= 3.1;
+      chars[hit].setLit(true);
+      for (const [id, ch] of Object.entries(chars)) if (id[0] === 'p' && id !== hit) {
+        const chosen = id === to && (dragging || (done && T < 4.2));
+        ch.setMode(chosen ? 'call' : 'ready'); ch.setLit(chosen); ch.setDim(dragging && !chosen ? 0.6 : 0);
+      }
+      if (dragging) chars[hit].setAim(yawTo(P(hit), P(to)), Math.min(1, (T - 0.5) / 0.9));
+      else if (done && T < 3.15) { chars[hit].setAim(null); chars[hit].setMode('set', 0.55); }
+      else if (!done) chars[hit].setAim(null);
+      if (done) { const k = Math.min(1, (T - 3.1) / 1.1); showBall(0, arc(from, target, k, 1.6), 2).update(dt, t, { x: 1, y: 0, z: -2 }); }
+      else showBall(0, { x: from.x, y: 1.0 + Math.max(0, 1.4 - T) * 2.2, z: from.z }, 1).update(dt, t);
+      say(done ? 'let go: Mirage stays lit until the ball arrives' : dragging ? `aiming at ${to === 'p-milo' ? 'Milo' : 'Mirage'}: lit and calling, the rest dim` : 'Wisp is on the ball: lit');
+    } else if (SCENE === 'spike') {         // Milo at the net, the small circle sweeps across the rival floor, charge 1..4
+      const T = c(5.4), hit = 'p-milo', from = hands(hit, 2.75, 0.35), charge = Math.min(4, 1 + Math.floor(T / 1.0));
+      const spot = { x: Math.sin(T * 1.1) * 3.2, z: -5.5 - Math.cos(T * 0.8) * 1.8 }, done = T > 4.1;
+      chars[hit].setLit(true);
+      if (!done) { chars[hit].setAim(yawTo(P(hit), spot), Math.min(1, T / 0.8)); lands[0].group.position.set(spot.x, 0, spot.z); lands[0].setVisible(true); lands[0].set(0); }
+      else if (T < 4.15) { chars[hit].setAim(null); chars[hit].setMode('spike', 0.5); }
+      if (done) {
+        const k = Math.min(1, (T - 4.1) / 0.55), s = { x: Math.sin(4.1 * 1.1) * 3.2, z: -5.5 - Math.cos(4.1 * 0.8) * 1.8 };
+        showBall(0, arc(from, { x: s.x, y: 0.28, z: s.z }, k, -0.1), charge).update(dt, t, { x: 0, y: -6, z: -12 });
+        lands[0].group.position.set(s.x, 0, s.z); lands[0].setVisible(true); lands[0].set(k);
+      } else showBall(0, { x: from.x, y: 2.9 + Math.sin(t * 3) * 0.05, z: from.z - 0.1 }, charge).update(dt, t);
+      say(done ? 'let go: the ball goes to the circle' : `aiming a spike, charge ${charge}: turned and wound up`);
+    } else if (SCENE === 'serve') {
+      const T = c(3.4), hit = 'p-wisp';
+      P(hit).set(2.6, 0, 10.4); chars[hit].setMode('serveHold'); chars[hit].setLit(true);
+      const dir = { x: Math.sin(T * 1.3) * 0.35 - 0.1, z: -1 };
+      if (T < 2.6) chars[hit].setAim(Math.atan2(dir.x, dir.z), Math.min(1, T / 0.8)); else chars[hit].setAim(null);
+      showBall(0, { x: 2.6 - 0.25, y: 1.1, z: 10.4 - 0.35 }, 0).update(dt, t);
+      say(T < 2.6 ? 'serve: the server turns with the drag' : 'let go');
+    } else if (SCENE === 'landing') {       // three balls in the air: coming to us, going out, ours landing on their side
+      const k = (x) => c(2.6) / 2.6 * 0.9 + x;
+      const A = [{ a: { x: 1, y: 2.9, z: -1.3 }, b: { x: -1.5, y: 0.28, z: 5.5 }, out: false }, { a: { x: -1, y: 2.9, z: -1.3 }, b: { x: -4.85, y: 0.28, z: 4.6 }, out: true }, { a: { x: 0, y: 2.9, z: 1.3 }, b: { x: 2.5, y: 0.28, z: -6 }, out: false }];
+      A.forEach((o, i) => { const u = Math.min(1, k(i * 0.03)); lands[i].group.position.set(o.b.x, 0, o.b.z); lands[i].setVisible(true); lands[i].set(u, { out: o.out }); showBall(i, arc(o.a, o.b, u, 0.6), i === 2 ? 2 : 1).update(dt, t, { x: 0, y: -1, z: 6 }); });
+      say('landing: always white · dashed when it goes out');
+    } else if (SCENE === 'charge') {        // five balls side by side, charge 0..4, flying from our side over the net
+      for (let i = 0; i < 5; i++) {
+        const u = (c(1.6) / 1.6 + i * 0.04) % 1, x = -3.2 + i * 1.6;
+        showBall(i, { x, y: 1.4 + Math.sin(u * Math.PI) * 2.6, z: 7 - u * 14 }, i).update(dt, t, { x: 0, y: Math.cos(u * Math.PI) * 6, z: -9 });
+      }
+      say('charge 0 · 1 · 2 · 3 · 4 (left to right)');
+    }
+    for (const ch of Object.values(chars)) ch.update(dt, t);
+    arena.update(dt, t);
+    fx.update(dt, t);
+  }
+  await MODEL_OPTIONS.ready();                      // models in place before time is frozen for a screenshot
+  if (Number.isFinite(PAUSE)) while (t < PAUSE - 1e-6) step(Math.min(1 / 60, PAUSE - t));
+  function frame(now) {
+    const dt = Number.isFinite(PAUSE) ? 0 : Math.min(0.05, (now - last) / 1000 || 0); last = now;
+    if (dt > 0) step(dt);
+    renderer.render(scene, camera);
+    window.__stats = { calls: renderer.info.render.calls, tris: renderer.info.render.triangles };
+    window.__ready = true;
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+};
+</script>
+<script type="module">
 const errEl = document.getElementById('err');
 const report = (m) => { errEl.textContent += m + '\n'; window.__errors = (window.__errors || []).concat(m); };
 window.addEventListener('error', (e) => report('ERR ' + e.message));
@@ -42,8 +149,9 @@ const { KINDS, createCharacter, renderPortrait, createBall, createFx, MODEL_OPTI
 //   modes: one column per mode, one row per character, each with the ball at its contract height
 //   glb=0 forces the procedural bodies, clips=0 poses GLB bones instead of playing clips
 //   side=<degrees> turns everyone, badge=1, dim=1, who=milo,ember, team=rival, pause=<s> stops time, cam=game
+if (new URLSearchParams(location.search).get('view') === 'feel') await window.__feel(); else {
 const q = new URLSearchParams(location.search), num = (k, d) => (q.has(k) ? parseFloat(q.get(k)) : d);
-const LOOP = ['idle', 'ready', 'run', 'serveHold', 'frozen', 'cheer', 'sad'], ONCE = ['dig', 'set', 'spike', 'serve', 'block', 'dive'];
+const LOOP = ['idle', 'ready', 'run', 'serveHold', 'call', 'frozen', 'cheer', 'sad'], ONCE = ['dig', 'set', 'spike', 'serve', 'block', 'dive', 'miss'];
 const BALL = createCharacter.ballAt;
 const STYLES = ['plain', 'clean', 'fire', 'ice', 'twin', 'heavy', 'ghost', 'steam', 'meteor', 'phantom'];
 const VIEW = q.get('view') || 'team', MODE = q.get('mode') || 'idle', U = num('u', NaN), CAM = q.get('cam') || 'front';
@@ -54,7 +162,7 @@ if (q.get('clips') === '0') MODEL_OPTIONS.clips = false;
 if (window.__GLB_URLS) Object.assign(MODEL_OPTIONS.urls, window.__GLB_URLS);
 
 const nav = document.getElementById('nav');
-for (const [label, search] of [...[...LOOP, ...ONCE].map((m) => [m, 'view=team&mode=' + m]), ['all modes', 'view=modes'], ['balls', 'view=balls'], ['portraits', 'view=portraits'], ['12 on court', 'view=perf']]) {
+for (const [label, search] of [...[...LOOP, ...ONCE].map((m) => [m, 'view=team&mode=' + m]), ['all modes', 'view=modes'], ['balls', 'view=balls'], ['portraits', 'view=portraits'], ['12 on court', 'view=perf'], ['feel (controls v2)', 'view=feel']]) {
   const a = document.createElement('a'); a.textContent = label; a.href = '?' + search + (MODEL_OPTIONS.enabled ? '' : '&glb=0');
   if (search === (VIEW === 'team' ? 'view=team&mode=' + MODE : 'view=' + VIEW)) a.className = 'on';
   nav.append(a);
@@ -83,6 +191,8 @@ const chars = [], balls = [];
 const put = (kind, team, mode, x, z, yaw) => {
   const c = createCharacter(kind, team);
   c.group.position.set(x, 0, z); c.group.rotation.y = yaw; c.setDim(DIM); c.setBadge(BADGE);
+  if (q.get('lit') === '1') c.setLit(true);
+  if (q.has('pull')) c.setAim(yaw + THREE.MathUtils.degToRad(num('aim', 0)), num('pull', 0));   // wind-up, as while dragging
   scene.add(c.group);
   const o = { c, mode, x, z, next: 0, ball: null };
   if (BALL[mode] && VIEW !== 'perf') { const b = createBall(); o.ball = b; scene.add(b.group); }
@@ -92,10 +202,13 @@ const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 200);
 let box = [0, 1, 0, 5, 3]; // look-at x y z, width and height to fit
 
 if (VIEW === 'modes') {
-  const modes = q.get('modes') ? q.get('modes').split(',') : [...LOOP, ...ONCE];
+  // strip=spike&us=0.1,0.2,...: one hit, frozen at several moments, left to right
+  const US = q.get('us') ? q.get('us').split(',').map(Number) : null;
+  const modes = q.get('strip') ? US.map(() => q.get('strip')) : q.get('modes') ? q.get('modes').split(',') : [...LOOP, ...ONCE];
   const dx = 2.1, dy = 4.1;
   WHO.forEach((k, r) => modes.forEach((m, i) => {
     const o = put(k, TEAMS[r % TEAMS.length], m, (i - (modes.length - 1) / 2) * dx, 0, SIDE);
+    if (US) o.u = US[i];
     const lift = new THREE.Group(); lift.position.y = (WHO.length - 1 - r) * dy; // rows stand on their own shelf
     const shelf = new THREE.Mesh(new THREE.BoxGeometry(dx * 0.96, 0.06, 2.6), ground.material); shelf.position.set(o.x, -0.03, 0.3); shelf.receiveShadow = true;
     lift.add(shelf, o.c.group); if (o.ball) lift.add(o.ball.group); scene.add(lift);
@@ -170,13 +283,14 @@ function step(dt) {
     if (one && t >= o.next) { o.next = t + 1.6; o.c.setMode(o.mode, dur); o.t0 = t; o.hit = false; }
     const age = t - (o.t0 || 0);
     // u= holds a one-shot at that phase
-    const frozen = one && isFinite(U) && age >= U * dur;
+    const Uo = o.u ?? U;
+    const frozen = one && isFinite(Uo) && age >= Uo * dur;
     if (frozen) o.next = Infinity;
     o.c.update(frozen ? 0 : dt, t);
     if (o.ball) { // ball meets the hands at the contact, then leaves along a plausible path
-      const [y, z, x] = BALL[o.mode], yaw = o.c.group.rotation.y, k = one ? (isFinite(U) ? Math.min(age, U * dur) : age) - 0.4 * dur : 0;
-      const out = { dig: [4.6, 1], set: [4.2, 0.4], spike: [-3, 9], serve: [1.5, 9], block: [-2, 4], dive: [5, 1] }[o.mode] || [0, 0];
-      const inn = { dig: [-5, -4], set: [-3.5, -0.6], spike: [1, 0.4], serve: [0.6, 0], block: [1, -8], dive: [-5, -3] }[o.mode] || [0, 0];
+      const [y, z, x] = BALL[o.mode], yaw = o.c.group.rotation.y, k = one ? (isFinite(Uo) ? Math.min(age, Uo * dur) : age) - 0.4 * dur : 0;
+      const out = { miss: [-2, 4], dig: [4.6, 1], set: [4.2, 0.4], spike: [-3, 9], serve: [1.5, 9], block: [-2, 4], dive: [5, 1] }[o.mode] || [0, 0];
+      const inn = { miss: [-4, -5], dig: [-5, -4], set: [-3.5, -0.6], spike: [1, 0.4], serve: [0.6, 0], block: [1, -8], dive: [-5, -3] }[o.mode] || [0, 0];
       const w = k > 0 ? out : inn, by = Math.max(0.28, y + w[0] * k - 4.9 * k * k * (k > 0 ? 1 : 0.2)), bz = z + w[1] * k;
       o.ball.group.position.set(o.c.group.position.x + Math.sin(yaw) * bz + Math.cos(yaw) * x, by, o.c.group.position.z + Math.cos(yaw) * bz - Math.sin(yaw) * x);
       o.ball.group.visible = Math.abs(k) < 0.55;
@@ -209,6 +323,7 @@ function frame() {
 }
 Object.assign(window, { THREE, chars, scene, renderer, camera, step });
 requestAnimationFrame(frame);
+}
 </script>
 </body>
 </html>

@@ -892,7 +892,7 @@ const RAMPED_LIGHTS = THREE.ShaderChunk.lights_physical_pars_fragment.replace(
   'float dotNL = smoothstep( -0.12, 0.62, dot( geometryNormal, directLight.direction ) ) * 0.92 + 0.08 * saturate( dot( geometryNormal, directLight.direction ) );');
 function makeCharMaterial(map) {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map, roughness: 0.7, metalness: 0 });
-  const u = { uDim: { value: 0 }, uIce: { value: 0 }, uGlow: { value: 1 }, uFlash: { value: 0 } };
+  const u = { uDim: { value: 0 }, uIce: { value: 0 }, uGlow: { value: 1 }, uFlash: { value: 0 }, uLit: { value: 0 } };
   mat.userData.u = u;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u);
@@ -900,7 +900,7 @@ function makeCharMaterial(map) {
       .replace('#include <common>', '#include <common>\nattribute vec4 aMat;\nvarying vec4 vMat;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMat = aMat;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uDim, uIce, uGlow, uFlash;\nvarying vec4 vMat;')
+      .replace('#include <common>', '#include <common>\nuniform float uDim, uIce, uGlow, uFlash, uLit;\nvarying vec4 vMat;')
       .replace('#include <lights_physical_pars_fragment>', RAMPED_LIGHTS)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(vMat.y, 0.25, uIce * 0.6);')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vMat.z * (1.0 - uDim);')
@@ -923,10 +923,11 @@ function makeCharMaterial(map) {
           vec3 rimCol = mix(vec3(1.0, 0.82, 0.62), vec3(0.85, 0.96, 1.0), uIce);
           outgoingLight += rim * mix(0.32, 0.42, uIce) * mix(diffuseColor.rgb + 0.25, rimCol, 0.55) * (1.0 - uDim * 0.7);
           outgoingLight += uFlash * rim * 0.7 * vec3(1.0, 0.92, 0.75);
+          outgoingLight += uLit * (rim * 0.45 + diffuseColor.rgb * 0.05);   // the player on the ball (with the outline)
         }
         #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => 'ssq-char-v2';
+  mat.customProgramCacheKey = () => 'ssq-char-v4';
   return mat;
 }
 
@@ -947,6 +948,40 @@ function shardAssets() {
     SHARD_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.15, metalness: 0, transparent: true, opacity: 0.85, emissive: 0x3d86b0, emissiveIntensity: 0.45, flatShading: true });
   }
   return { geo: SHARD_GEO, mat: SHARD_MAT };
+}
+
+// ───────────────────────────────────────── lit: a thin white outline
+// The player on the ball gets a crisp white outline, about 2 px wide on screen at any distance: a back-face copy of
+// the body, pushed out along its normals in screen space. It hugs the silhouette, so nothing lands on the ground and
+// nothing glows. One material per character (its opacity fades the outline in and out); the copy shares the skeleton.
+const OUTLINE_PX = 1.6;                                  // CSS pixels
+function outlineMaterial() {
+  const u = { uPx: { value: OUTLINE_PX }, uVP: { value: new THREE.Vector2(1, 1) } };
+  const m = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.BackSide, transparent: true, opacity: 0, depthWrite: false, toneMapped: false, fog: false });
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, u);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uPx; uniform vec2 uVP;')
+      .replace('#include <project_vertex>', `#include <project_vertex>
+        { vec4 cn = projectionMatrix * vec4(normalize(normalMatrix * objectNormal), 0.0);
+          float l = length(cn.xy); if (l > 1e-5) gl_Position.xy += cn.xy / l * uPx * 2.0 / uVP * gl_Position.w; }`);
+  };
+  m.customProgramCacheKey = () => 'ssq-outline-v1';
+  m.userData.u = u;
+  return m;
+}
+const _vp = new THREE.Vector2();
+const _fq = new THREE.Quaternion();
+function addOutline(skinned, mat) {           // skinned meshes only: objectNormal exists in their basic shader
+  if (!skinned.isSkinnedMesh) return null;
+  const hull = new THREE.SkinnedMesh(skinned.geometry, mat);
+  hull.bind(skinned.skeleton, skinned.bindMatrix);
+  hull.castShadow = false; hull.receiveShadow = false; hull.frustumCulled = false; hull.visible = false; hull.renderOrder = 1;
+  hull.onBeforeRender = (renderer) => {
+    renderer.getDrawingBufferSize(_vp); mat.userData.u.uVP.value.copy(_vp); mat.userData.u.uPx.value = OUTLINE_PX * renderer.getPixelRatio();
+  };
+  skinned.add(hull);
+  return hull;
 }
 
 const HIT_GEO = new THREE.CapsuleGeometry(0.55, 1.1, 2, 8);
@@ -1136,10 +1171,10 @@ const HIT = 0.4;
 // Centre of the ball at the contact: [height, distance in front of the character's origin, side (+ = its left)].
 // The distances are the ones match.js uses (T.front, T.serve, holdBall).
 const BALL_AT = {
-  dig: [0.8, 0.45, 0], set: [2.15, 0.25, 0], spike: [2.9, 0.4, 0], serve: [2.5, 0.35, 0], block: [2.9, 0.5, 0], dive: [0.25, 0.5, 0], serveHold: [1.1, 0.35, -0.25],
+  dig: [0.8, 0.45, 0], set: [2.15, 0.25, 0], spike: [2.9, 0.4, 0], serve: [2.5, 0.35, 0], block: [2.9, 0.5, 0], dive: [0.25, 0.5, 0], serveHold: [1.1, 0.35, -0.25], miss: [0.3, 1.45, 0],
 };
-const DUR = { dig: 0.5, set: 0.55, spike: 0.8, serve: 0.9, block: 0.8, dive: 1.0 };
-const LOOPS = ['idle', 'ready', 'run', 'frozen', 'cheer', 'sad', 'serveHold', 'portrait']; // portrait: renderPortrait only
+const DUR = { dig: 0.5, set: 0.55, spike: 0.8, serve: 0.9, block: 0.8, dive: 1.0, miss: 1.3 };
+const LOOPS = ['idle', 'ready', 'run', 'frozen', 'cheer', 'sad', 'serveHold', 'call', 'portrait']; // portrait: renderPortrait only
 
 // builds one pose array from a compact description; hands left unsaid hang from the shoulders
 function keyPose(o, rig, dst = new Float32Array(NP)) {
@@ -1170,27 +1205,32 @@ const STANCE = { knees: 0.95, wide: 0.2, hips: [0.26, 0, 0], chest: [0.24, 0, 0]
 
 // key poses per mode: (y, z) = ball centre on this body, air = jump height at the contact
 const KEYS = {
+  // every hit: anticipation (load), contact at u = 0.4, follow-through, then back to the stance
   dig: (y, z) => [
     [0, STANCE],
-    [0.2, { knees: 1.95, wide: 0.27, hips: [0.5, 0, 0], chest: [0.35, 0, 0], head: [-0.62, 0, 0], hipsZ: -0.2, both: [0.045, y - 0.5, z + 0.08, 'abs'], pole: [0.5, -0.9, 0], ext: [-0.2, -0.2] }],
-    [HIT, { knees: 1.65, wide: 0.26, hips: [0.42, 0, 0], chest: [0.32, 0, 0], head: [-0.55, 0, 0], hipsZ: -0.17, both: [0.045, y - 0.37, z + 0.11, 'abs'], pole: [0.5, -0.9, 0], ext: [-0.25, -0.25] }],
-    [0.58, { knees: 1.05, wide: 0.24, hips: [0.26, 0, 0], chest: [0.16, 0, 0], head: [-0.4, 0, 0], hipsZ: -0.08, both: [0.05, y + 0.02, z + 0.14, 'abs'], pole: [0.5, -0.9, 0], ext: [-0.25, -0.25] }],
+    [0.16, { knees: 1.7, wide: 0.28, hips: [0.45, 0, 0], chest: [0.3, 0, 0], head: [-0.6, 0, 0], hipsZ: -0.16, both: [0.05, 0.62, 0.55], pole: [0.6, -0.7, -0.2], ext: [0, 0] }],
+    [0.28, { knees: 2.15, wide: 0.3, hips: [0.55, 0, 0], chest: [0.4, 0, 0], head: [-0.68, 0, 0], hipsZ: -0.22, both: [0.045, y - 0.52, z + 0.06, 'abs'], pole: [0.5, -0.9, 0], ext: [-0.25, -0.25] }],
+    [HIT, { knees: 1.6, wide: 0.27, hips: [0.4, 0, 0], chest: [0.3, 0, 0], head: [-0.55, 0, 0], hipsZ: -0.16, both: [0.045, y - 0.37, z + 0.11, 'abs'], pole: [0.5, -0.9, 0], ext: [-0.3, -0.3] }],
+    [0.56, { knees: 0.55, toes: 0.35, wide: 0.22, hips: [0.12, 0, 0], chest: [0.02, 0, 0], head: [-0.3, 0, 0], hipsZ: 0.02, both: [0.05, y + 0.32, z + 0.16, 'abs'], pole: [0.5, -0.9, 0], ext: [-0.3, -0.3] }],   // legs drive up, the platform follows the ball
+    [0.76, { knees: 0.9, wide: 0.22, hips: [0.2, 0, 0], chest: [0.12, 0, 0], head: [-0.35, 0, 0], both: [0.12, 1.15, 0.42], pole: [0.6, -0.7, -0.2] }],
     [1, STANCE]],
   set: (y, z) => [
     [0, STANCE],
-    [0.2, { knees: 0.85, wide: 0.14, hips: [0.05, 0, 0], chest: [-0.08, 0, 0], head: [-0.35, 0, 0], both: [0.15, 1.66, 0.28], pole: [1, -0.1, 0.25], ext: [0.75, 0.75], shrug: 0.5 }],
-    [HIT, { knees: 0.12, toes: 0.45, wide: 0.1, hips: [0, 0, 0], chest: [-0.1, 0, 0], head: [-0.45, 0, 0], both: [0.16, y - 0.15, z - 0.12, 'abs'], pole: [1, 0.05, 0.2], ext: [0.5, 0.5], shrug: 1 }],
-    [0.54, { knees: 0.02, toes: 0.6, wide: 0.1, chest: [-0.06, 0, 0], head: [-0.45, 0, 0], both: [0.2, y - 0.02, z, 'abs'], pole: [1, 0.05, 0.2], ext: [-0.35, -0.35], shrug: 1 }],
-    [0.78, { knees: 0.55, wide: 0.16, hips: [0.1, 0, 0], chest: [0.08, 0, 0], head: [-0.3, 0, 0], both: [0.24, 1.35, 0.42], pole: [0.8, -0.5, 0], ext: [0, 0] }],
+    [0.2, { knees: 1.4, wide: 0.15, hips: [0.28, 0, 0], chest: [0.06, 0, 0], head: [-0.6, 0, 0], hipsZ: -0.1, both: [0.15, 1.52, 0.3], pole: [1, -0.15, 0.25], ext: [0.9, 0.9], shrug: 0.4 }],   // sits under the ball, hands at the forehead
+    [HIT, { knees: 0.08, toes: 0.6, wide: 0.1, hips: [0, 0, 0], chest: [-0.12, 0, 0], head: [-0.5, 0, 0], both: [0.16, y - 0.15, z - 0.12, 'abs'], pole: [1, 0.05, 0.2], ext: [0.5, 0.5], shrug: 1 }],
+    [0.52, { knees: 0, toes: 0.9, wide: 0.1, chest: [-0.18, 0, 0], head: [-0.6, 0, 0], both: [0.2, y + 0.12, z + 0.08, 'abs'], pole: [1, 0.05, 0.2], ext: [-0.6, -0.6], shrug: 1 }],   // all the way up, wrists flick
+    [0.72, { knees: 0.75, wide: 0.15, hips: [0.12, 0, 0], chest: [0.08, 0, 0], head: [-0.35, 0, 0], both: [0.24, 1.4, 0.42], pole: [0.8, -0.5, 0], ext: [0, 0] }],
     [1, STANCE]],
   spike: (y, z) => [
-    [0, { legL: [-0.75, 0.7, -0.1], legR: [0.35, 0.55, 0.5], hips: [0.25, 0.15, 0], chest: [0.15, -0.1, 0], head: [-0.4, 0, 0], hL: [0.26, 1.0, 0.25], hR: [-0.26, 1.0, 0.1] }],
-    [0.14, { knees: 1.55, wide: 0.13, hips: [0.55, 0, 0], chest: [0.28, 0, 0], head: [-0.7, 0, 0], hipsZ: -0.15, hL: [0.34, 1.02, -0.5], hR: [-0.34, 1.02, -0.5], pole: [0.2, 0.3, -1] }],
-    [0.23, { knees: 0.2, toes: 0.8, hips: [0.02, -0.2, 0], chest: [-0.12, -0.15, 0], head: [-0.4, 0.2, 0], hL: [0.24, 1.75, 0.42], hR: [-0.34, 1.6, 0.3], pR: [-1, 0.2, -0.4], pL: [1, -0.2, 0], shrug: 0.6 }],
-    [0.33, { legL: [0.35, 1.0, 1.0], legR: [0.55, 1.45, 1.3], hips: [-0.12, -0.45, 0], chest: [-0.36, -0.4, 0.08], head: [-0.15, 0.75, 0], hL: [0.16, 1.98, 0.36], hR: [-0.4, 1.62, -0.22], pL: [1, -0.2, 0.2], pR: [-1, 0.35, -0.35], ext: [0, 0.7], shrug: 0.8 }],
-    [HIT, { legL: [0.05, 0.55, 0.9], legR: [0.15, 0.8, 1.0], hips: [0.0, 0.05, 0], chest: [0.06, 0.22, 0.12], head: [-0.25, -0.15, 0], hL: [0.24, 1.35, 0.32], hR: [-0.06, y + 0.06, z - 0.25, 'abs'], pL: [0.7, -0.6, -0.3], pR: [-1, 0.1, -0.3], ext: [0, 0.1], shrug: 1 }],
-    [0.49, { legL: [-0.5, 0.45, 0.7], legR: [-0.35, 0.5, 0.7], hips: [0.16, 0.3, 0], chest: [0.5, 0.35, 0], head: [-0.45, -0.4, 0], hL: [0.3, 1.0, 0.1], hR: [0.06, 1.12, 0.62], pR: [-0.8, 0.4, 0], ext: [0, -0.5] }],
-    [0.68, { knees: 1.35, wide: 0.2, hips: [0.36, 0.1, 0], chest: [0.36, 0.1, 0], head: [-0.55, -0.1, 0], hipsZ: -0.1, hL: [0.36, 0.98, 0.2], hR: [-0.1, 0.9, 0.42] }],
+    [0, { legL: [-0.95, 0.55, 0], legR: [0.55, 0.95, 0.7], hips: [0.4, 0.12, 0], chest: [0.3, 0.1, 0], head: [-0.55, 0, 0], hL: [0.3, 0.95, 0.45], hR: [-0.3, 0.95, -0.25], pL: [0.6, -0.6, -0.3], pR: [-0.6, -0.6, -0.3] }],   // run-up step
+    [0.1, { legL: [-0.55, 0.85, 0.1], legR: [0.65, 0.7, 0.9], hips: [0.55, 0, 0], chest: [0.42, 0, 0], head: [-0.65, 0, 0], hL: [0.33, 1.0, -0.55], hR: [-0.33, 1.0, -0.55], pole: [0.2, 0.3, -1] }],   // last step, both arms swing back
+    [0.17, { knees: 1.75, wide: 0.14, hips: [0.72, 0, 0], chest: [0.52, 0, 0], head: [-0.85, 0, 0], hipsZ: -0.2, hL: [0.32, 1.18, -0.72], hR: [-0.32, 1.18, -0.72], pole: [0.2, 0.5, -1] }],   // deep load
+    [0.24, { knees: 0.12, toes: 1.05, hips: [-0.02, -0.2, 0], chest: [-0.18, -0.2, 0], head: [-0.45, 0.2, 0], hL: [0.22, 1.88, 0.45], hR: [-0.3, 1.78, 0.35], pL: [1, -0.2, 0], pR: [-1, 0.2, -0.4], shrug: 0.8 }],   // take-off, arms throw up
+    [0.33, { legL: [0.45, 1.45, 1.1], legR: [0.7, 1.75, 1.3], hips: [-0.2, -0.6, 0], chest: [-0.55, -0.55, 0.1], head: [-0.12, 0.9, 0], hL: [0.14, 2.02, 0.4], hR: [-0.44, 1.66, -0.38], pL: [1, -0.2, 0.2], pR: [-1, 0.45, -0.4], ext: [0, 0.85], shrug: 1 }],   // bow: arched, arm cocked
+    [HIT, { legL: [0.05, 0.6, 0.9], legR: [0.2, 0.9, 1.0], hips: [0.05, 0.12, 0], chest: [0.12, 0.28, 0.12], head: [-0.3, -0.2, 0], hL: [0.3, 1.22, 0.25], hR: [-0.06, y + 0.06, z - 0.25, 'abs'], pL: [0.7, -0.6, -0.3], pR: [-1, 0.1, -0.3], ext: [0, 0.1], shrug: 1 }],
+    [0.5, { legL: [-0.6, 0.5, 0.7], legR: [-0.45, 0.6, 0.7], hips: [0.32, 0.38, 0], chest: [0.8, 0.42, 0], head: [-0.5, -0.45, 0], hL: [0.36, 1.0, 0.05], hR: [0.24, 0.92, 0.56], pR: [-0.8, 0.4, 0], ext: [0, -0.6] }],   // whip through, folded
+    [0.62, { legL: [-0.45, 0.4, 0.4], legR: [-0.25, 0.5, 0.4], hips: [0.3, 0.15, 0], chest: [0.45, 0.1, 0], head: [-0.5, 0, 0], hL: [0.4, 1.0, 0.25], hR: [-0.2, 0.9, 0.4] }],   // reaching for the floor
+    [0.74, { knees: 1.65, wide: 0.22, hips: [0.52, 0.05, 0], chest: [0.44, 0, 0], head: [-0.62, 0, 0], hipsZ: -0.12, hL: [0.4, 0.95, 0.3], hR: [-0.32, 0.9, 0.42] }],   // landing, absorbed
     [1, STANCE]],
   serve: (y, z) => [
     [0, SERVE_HOLD],
@@ -1202,12 +1242,12 @@ const KEYS = {
     [0.7, { legL: [-0.6, 0.8, 0], legR: [0.1, 0.6, 0.3], hips: [0.26, 0.1, 0], chest: [0.26, 0.1, 0], head: [-0.45, -0.1, 0], hL: [0.32, 1.0, 0.25], hR: [-0.12, 0.95, 0.42] }],
     [1, STANCE]],
   block: (y, z) => [
-    [0, { knees: 0.8, wide: 0.15, hips: [0.12, 0, 0], chest: [0.08, 0, 0], head: [-0.3, 0, 0], both: [0.25, 1.4, 0.34], pole: [0.9, -0.6, 0], ext: [0.4, 0.4] }],
-    [0.16, { knees: 1.6, wide: 0.17, hips: [0.36, 0, 0], chest: [0.1, 0, 0], head: [-0.6, 0, 0], hipsZ: -0.14, both: [0.25, 1.42, 0.36], pole: [0.9, -0.6, 0], ext: [0.4, 0.4] }],
-    [0.27, { knees: 0.1, toes: 0.9, wide: 0.09, both: [0.2, 1.9, 0.24], head: [-0.3, 0, 0], pole: [1, 0, 0.1], ext: [0.1, 0.1], shrug: 0.8 }],
-    [HIT, { legL: [0.06, 0.3, 0.9], legR: [0.06, 0.3, 0.9], wide: 0.08, hips: [0.04, 0, 0], chest: [0.05, 0, 0], head: [-0.2, 0, 0], both: [0.15, y, z - 0.26, 'abs'], pole: [1, 0, 0.1], ext: [-0.2, -0.2], shrug: 1 }],
-    [0.54, { legL: [-0.1, 0.25, 0.8], legR: [-0.1, 0.25, 0.8], wide: 0.09, hips: [0.08, 0, 0], chest: [0.14, 0, 0], head: [-0.25, 0, 0], both: [0.15, 2.0, 0.42], pole: [1, 0, 0.1], ext: [-0.45, -0.45], shrug: 1 }],
-    [0.74, { knees: 1.2, wide: 0.17, hips: [0.3, 0, 0], chest: [0.14, 0, 0], head: [-0.45, 0, 0], hipsZ: -0.1, both: [0.26, 1.4, 0.4], pole: [0.9, -0.6, 0] }],
+    [0, { knees: 0.8, wide: 0.15, hips: [0.12, 0, 0], chest: [0.08, 0, 0], head: [-0.3, 0, 0], both: [0.25, 1.42, 0.34], pole: [0.9, -0.6, 0], ext: [0.4, 0.4] }],
+    [0.16, { knees: 1.8, wide: 0.18, hips: [0.42, 0, 0], chest: [0.12, 0, 0], head: [-0.62, 0, 0], hipsZ: -0.15, both: [0.27, 1.38, 0.32], pole: [0.9, -0.6, 0], ext: [0.45, 0.45] }],   // hands ready, deep load
+    [0.27, { knees: 0.05, toes: 1.0, wide: 0.09, both: [0.2, 1.95, 0.22], head: [-0.32, 0, 0], pole: [1, 0, 0.1], ext: [0.1, 0.1], shrug: 0.9 }],
+    [HIT, { legL: [0.06, 0.3, 0.9], legR: [0.06, 0.3, 0.9], wide: 0.08, hips: [0.04, 0, 0], chest: [0.06, 0, 0], head: [-0.2, 0, 0], both: [0.15, y, z - 0.26, 'abs'], pole: [1, 0, 0.1], ext: [-0.2, -0.2], shrug: 1 }],
+    [0.52, { legL: [-0.12, 0.3, 0.8], legR: [-0.12, 0.3, 0.8], wide: 0.09, hips: [0.12, 0, 0], chest: [0.3, 0, 0], head: [-0.25, 0, 0], both: [0.14, y - 0.12, z + 0.18, 'abs'], pole: [1, 0, 0.1], ext: [-0.75, -0.75], shrug: 1 }],   // both hands press over the net
+    [0.76, { knees: 1.5, wide: 0.18, hips: [0.36, 0, 0], chest: [0.16, 0, 0], head: [-0.45, 0, 0], hipsZ: -0.1, both: [0.26, 1.4, 0.4], pole: [0.9, -0.6, 0] }],
     [1, STANCE]],
   dive: (y, z, rig) => {
     const hz = z - 0.22 - rig.reach * 0.95 - (rig.shY - rig.hips.rp.y); // the body lies behind the stretched arms
@@ -1221,11 +1261,20 @@ const KEYS = {
       [1, STANCE]];
   },
 };
+// a drop: lunges for the ball, too late, and the hands come up empty
+KEYS.miss = (y, z) => [
+  [0, STANCE],
+  [0.18, { legL: [-1.05, 1.4, 0], legR: [0.6, 0.4, 0.7], wide: 0.16, hips: [0.7, 0.12, 0], chest: [0.35, 0, 0], head: [-0.6, 0, 0], hipsZ: 0.18, both: [0.12, 0.55, z - 0.5, 'abs'], pole: [0.8, -0.5, -0.2], ext: [-0.3, -0.3] }],
+  [0.36, { legL: [-1.3, 1.95, 0.1], legR: [0.95, 0.5, 1.0], wide: 0.18, hips: [0.95, 0.15, 0], chest: [0.3, 0.05, 0], head: [-0.75, 0, 0], hipsZ: 0.3, both: [0.1, 0.22, z - 0.3, 'abs'], pole: [0.8, -0.3, 0], ext: [-0.6, -0.6] }],   // full stretch, the ball is already past
+  [0.56, { legL: [-1.2, 2.15, 0.15], legR: [0.95, 2.0, 1.0], wide: 0.17, hips: [0.95, 0.3, 0.1], chest: [0.62, 0.32, 0.15], head: [0.55, 0.45, 0], hipsZ: 0.26, hL: [0.3, 0.06, z * 0.42, 'abs'], hR: [-0.24, 0.38, z * 0.36, 'abs'], pole: [0.8, -0.8, 0] }],   // down on one knee, a hand on the floor, head down
+  [0.8, { legL: [-1.1, 2.0, 0.15], legR: [0.85, 1.9, 0.9], wide: 0.17, hips: [0.85, -0.2, 0.05], chest: [0.55, -0.2, 0.1], head: [0.5, -0.4, 0], hipsZ: 0.2, hL: [0.3, 0.08, z * 0.4, 'abs'], hR: [-0.24, 0.5, z * 0.3, 'abs'], pole: [0.8, -0.8, 0] }],   // shakes the head
+  [1, STANCE]];
+
 const SERVE_HOLD = { legL: [-0.2, 0.22, 0], legR: [0.14, 0.12, 0.05], wide: 0.09, hips: [0.02, -0.15, 0], chest: [0.06, -0.06, 0], head: [-0.06, 0.2, 0],
   hL: [-0.2, 0.79, 0.37, 'abs'], hR: [-0.5, 1.14, 0.3, 'abs'], pL: [0.6, -0.8, -0.2], pR: [-1, -0.5, -0.4], ext: [0.6, 0.1] };
 
 // jump window [leaves the floor, lands] and the smallest jump that still looks like one
-const JUMP = { set: [0.27, 0.62, 0], spike: [0.19, 0.64, 0.3], serve: [0.24, 0.62, 0.12], block: [0.22, 0.7, 0.25] };
+const JUMP = { set: [0.3, 0.6, 0.06], spike: [0.22, 0.66, 0.38], serve: [0.24, 0.62, 0.12], block: [0.24, 0.7, 0.3] };
 const hop = (m, u) => {
   const j = JUMP[m]; if (!j || u <= j[0] || u >= j[1]) return 0;
   const x = u < HIT ? (HIT - u) / (HIT - j[0]) : (u - HIT) / (j[1] - HIT);
@@ -1282,6 +1331,7 @@ export const MODEL_OPTIONS = {
   height: 2.0,       // metres at scale 1
   teamTint: 0.78,    // how strongly jersey and shorts of a textured model take the team colour (0 = off)
   clips: true,       // false: ignore clips and pose the bones (for comparing)
+  hitClips: false,   // true: hits and cheer play the files' clips instead of the posed versions
   status: {},        // per-kind 'loading' | 'ok' | 'missing' (read-only, for debugging)
   // resolves when every model asked for so far has loaded or failed: render the portraits again then
   ready: () => Promise.all([...modelCache.values()].map((e) => e.promise)).then(() => new Promise((r) => setTimeout(r, 0))),
@@ -1378,7 +1428,7 @@ function patchModelMaterial(src, mu) {
       .replace('#include <common>', '#include <common>\nattribute float aTeam;\nvarying float vTeam;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTeam = aTeam;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uDim, uIce, uFlash, uTint;\nuniform vec3 uTeam;\nvarying float vTeam;')
+      .replace('#include <common>', '#include <common>\nuniform float uDim, uIce, uFlash, uTint, uLit;\nuniform vec3 uTeam;\nvarying float vTeam;')
       .replace('#include <lights_physical_pars_fragment>', RAMPED_LIGHTS)
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
@@ -1400,10 +1450,11 @@ function patchModelMaterial(src, mu) {
           float rim = pow(fres, 2.6) * (0.5 + 0.5 * saturate(normal.y + 0.35));
           outgoingLight += rim * 0.34 * mix(mix(diffuseColor.rgb + 0.2, uTeam + 0.15, 0.45), vec3(0.85, 0.96, 1.0), uIce) * (1.0 - uDim * 0.7);
           outgoingLight += uFlash * rim * 0.7 * vec3(1.0, 0.92, 0.75);
+          outgoingLight += uLit * (rim * 0.45 + diffuseColor.rgb * 0.05);
         }
         #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'ssq-glb-v2';
+  m.customProgramCacheKey = () => 'ssq-glb-v4';
   return m;
 }
 
@@ -1412,7 +1463,7 @@ const palmAt = (m) => { const [y, z] = BALL_AT[m]; return { set: [2.0, z - 0.12,
 const reachIn = (u) => smooth(0.04, 0.34, u) * (1 - smooth(0.46, 0.85, u));
 
 // Builds the swapped-in model for one character.
-function attachModel(e, kind, team, group) {
+function attachModel(e, kind, team, group, outline) {
   const s = kind.scale, fit = modelFit(e);
   const inst = e.SU.clone(e.gltf.scene);
   const k = (MODEL_OPTIONS.height * s) / fit.h;
@@ -1426,12 +1477,13 @@ function attachModel(e, kind, team, group) {
   holder.add(fitG);
 
   const rig = modelRig(inst, k / s, V3(0, -fit.box.min.y * (k / s), 0));
-  const mu = { uDim: { value: 0 }, uIce: { value: 0 }, uFlash: { value: 0 }, uTint: { value: MODEL_OPTIONS.teamTint }, uTeam: { value: col(TEAM[team]) } };
-  const mats = [];
-  inst.traverse((o) => {
-    if (!o.isMesh) return;
+  const mu = { uDim: { value: 0 }, uIce: { value: 0 }, uFlash: { value: 0 }, uLit: { value: 0 }, uTint: { value: MODEL_OPTIONS.teamTint }, uTeam: { value: col(TEAM[team]) } };
+  const mats = [], hulls = [], meshes = [];
+  inst.traverse((o) => { if (o.isMesh) meshes.push(o); });   // listed first: the outline copies are added as children
+  meshes.forEach((o) => {
     o.castShadow = true; o.receiveShadow = false; o.frustumCulled = false;
     useShadowLod(o);
+    const hull = addOutline(o, outline.mat); if (hull) hulls.push(hull);
     const list = (Array.isArray(o.material) ? o.material : [o.material]).map((m) => patchModelMaterial(m, mu));
     o.material = Array.isArray(o.material) ? list : list[0];
     mats.push(...list);
@@ -1464,25 +1516,35 @@ function attachModel(e, kind, team, group) {
   // Two modes are always posed on a known skeleton: the held ball sits right of the body, and the dig
   // platform has to lie under the ball along the whole forearm, which one offset cannot fix.
   if (rig) clipFor.serveHold = clipFor.dig = null;
+  // hits and the celebration are posed here on every rigged body: the same big anticipation and follow-through for all six
+  if (rig && !MODEL_OPTIONS.hitClips) for (const m of ['set', 'spike', 'serve', 'block', 'dive', 'miss', 'cheer']) clipFor[m] = null;
 
   group.add(holder);
 
-  let cur = null, w = 0, lastSeq = -1;
+  let cur = null, w = 0, lastSeq = -1, firstPose = true;   // first frame: straight into the pose, never through the bind (T) pose
   const saved = rig ? rig.b.map((b) => ({ q: b.bone.quaternion.clone(), p: b.bone.position.clone() })) : [];
+  // Clip changes blend from the pose on screen, never through the mixer's crossFadeTo: when two fades overlap
+  // (ready, run, ready within 0.16 s) its weights add up to less than 1 and the mixer fills the gap with the
+  // bind pose, which is a T-pose. Here exactly one action plays at weight 1, and the bones ease from a snapshot.
+  const allBones = [];
+  inst.traverse((o) => { if (o.isBone) allBones.push(o); });
+  const fade = { t: 1, dur: 0.16, q: allBones.map(() => new THREE.Quaternion()), p: allBones.map(() => new THREE.Vector3()) };
   const play = (clip, dur) => {
     const a = mixer.clipAction(clip);
     if (a === cur && !dur) return;
+    if (cur) { allBones.forEach((b, i) => { fade.q[i].copy(b.quaternion); fade.p[i].copy(b.position); }); fade.t = 0; fade.dur = dur ? Math.min(0.1, dur * 0.2) : 0.16; }
+    mixer.stopAllAction();
     a.reset();
     a.setLoop(dur ? THREE.LoopOnce : THREE.LoopRepeat, dur ? 1 : Infinity);
     a.clampWhenFinished = !!dur;
     a.timeScale = dur ? clip.duration / dur : 1;
     a.setEffectiveWeight(1).play();
-    if (cur && cur !== a) cur.crossFadeTo(a, dur ? Math.min(0.1, dur * 0.2) : 0.16, false);
     cur = a;
   };
 
+  const yaw0 = holder.rotation.y;
   return {
-    holder, rig, mixer,
+    holder, rig, mixer, yaw0, hulls,
     has: (m) => !!clipFor[m],
     update(dt, t, st) {
       const own = clipFor[st.mode], posed = !!rig && (!own || st.mode === 'frozen');
@@ -1490,13 +1552,19 @@ function attachModel(e, kind, team, group) {
         lastSeq = st.seq;
         if (own) play(own, st.once ? st.dur : 0); else if (!posed && clipFor.idle) play(clipFor.idle, 0);
       }
-      w = rig ? Math.min(1, Math.max(0, w + (posed ? 1 : -1) * dt / (st.once ? 0.08 : 0.16))) : 0;
+      w = rig ? (firstPose ? (posed ? 1 : 0) : Math.min(1, Math.max(0, w + (posed ? 1 : -1) * dt / (st.once ? 0.08 : 0.16)))) : 0;
+      firstPose = false;
       if (!mixer && rig) w = 1;
       if (mixer && w < 0.999) {
         if (rig) rig.b.forEach((b, i) => { b.bone.quaternion.copy(saved[i].q); if (i === 0) b.bone.position.copy(saved[i].p); });
         if (cur && st.mode === 'run') cur.timeScale = st.stride;
         mixer.update(dt);
         if (rig) rig.b.forEach((b, i) => { saved[i].q.copy(b.bone.quaternion); if (i === 0) saved[i].p.copy(b.bone.position); });
+        if (fade.t < 1) {                              // ease from the snapshot taken at the clip change
+          fade.t = Math.min(1, fade.t + dt / fade.dur);
+          const k = smooth(0, 1, fade.t);
+          allBones.forEach((b, i) => { _fq.copy(b.quaternion); b.quaternion.copy(fade.q[i]).slerp(_fq, k); b.position.lerpVectors(fade.p[i], b.position, k); });
+        }
       }
       if (rig && w > 0.001) rig.solve(st.pose, smooth(0, 1, w), st.ground / s);
       const miss = st.once && own ? e.contact[st.mode + s] : null, k = miss ? reachIn(st.u) : 0;
@@ -1507,11 +1575,67 @@ function attachModel(e, kind, team, group) {
         holder.position.y = st.once ? hop(st.mode, st.u) * 0.7 - st.ground : st.float + Math.abs(Math.sin(t * 6)) * (st.mode === 'run' || st.mode === 'cheer' ? 0.1 : 0.01);
         holder.rotation.x = (A[P.hipsRX] + A[P.chestRX]) * 0.5;
       }
-      mu.uDim.value = st.dim; mu.uIce.value = st.ice; mu.uFlash.value = st.flash; mu.uTint.value = MODEL_OPTIONS.teamTint;
+      mu.uDim.value = st.dim; mu.uIce.value = st.ice; mu.uFlash.value = st.flash; mu.uLit.value = st.lit; mu.uTint.value = MODEL_OPTIONS.teamTint;
       for (const m of mats) if (m.emissiveIntensity !== undefined) m.emissiveIntensity = m.userData.emissive0 * (1 - st.dim * 0.8);
     },
     dispose() { mats.forEach((m) => m.dispose()); mixer?.stopAllAction(); },
   };
+}
+
+// Wind-up while the person drags, added on top of any pose or clip: the chest leans back, the hitting arm
+// goes up behind the head, the other arm points ahead. Works on any skeleton: the turns are about the body's own
+// left-right axis, taken into each bone's parent frame.
+const _wq = new THREE.Quaternion(), _wq2 = new THREE.Quaternion(), _wa = new THREE.Vector3();
+function turnBones(rig, root, list) {
+  root.updateWorldMatrix(true, true);
+  root.getWorldQuaternion(_wq);
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(_wq);
+  for (const [role, ang, last] of list) {
+    if (Math.abs(ang) < 1e-3) continue;
+    const all = rig.b.filter((e) => e.role === role), e = last ? all[all.length - 1] : all[0];
+    if (!e || !e.bone.parent) continue;
+    e.bone.parent.getWorldQuaternion(_wq2).invert();
+    _wa.copy(right).applyQuaternion(_wq2).normalize();
+    e.bone.quaternion.premultiply(_wq2.setFromAxisAngle(_wa, ang));
+  }
+}
+function windUp(rig, root, k) {
+  turnBones(rig, root, [['chest', -0.3 * k, true], ['head', -0.16 * k, true], ['uaR', 1.75 * k], ['faR', -1.1 * k], ['uaL', -0.45 * k]]);
+}
+
+// The hit itself, louder: extra swing at the contact (u = 0.4) on top of any clip or pose, plus squash and stretch
+// of the whole body. Angles turn about the body's left-right axis: positive = forward/down for the chest, back/up for an arm.
+const bump = (u, a, b, c) => (u < b ? smooth(a, b, u) : 1 - smooth(b, c, u));
+function accent(mode, u, t) {
+  const A = { chest: 0, uaR: 0, faR: 0, uaL: 0, st: 0 };
+  switch (mode) {
+    case 'spike': case 'serve': {                      // arch back, then the whip through the ball
+      const back = bump(u, 0.18, 0.34, 0.42), through = bump(u, 0.36, 0.47, 0.72);
+      A.chest = -0.15 * back + 0.25 * through; A.uaR = 0.3 * back - 0.45 * through; A.faR = -0.3 * back + 0.2 * through;
+      A.st = 0.08 * bump(u, 0.2, 0.36, 0.5) - 0.07 * bump(u, 0.62, 0.72, 0.9);
+      break;
+    }
+    case 'set': {                                      // dip, then everything extends through the ball
+      const push = bump(u, 0.32, 0.46, 0.68);
+      A.uaR = A.uaL = -0.15 * push;
+      A.st = -0.06 * bump(u, 0.08, 0.22, 0.34) + 0.08 * push;
+      break;
+    }
+    case 'dig': {                                      // drop low, then the platform lifts the ball
+      const lift = bump(u, 0.34, 0.46, 0.7);
+      A.uaR = A.uaL = -0.2 * lift;
+      A.st = -0.07 * bump(u, 0.1, 0.28, 0.4) + 0.05 * lift;
+      break;
+    }
+    case 'block': {                                    // both hands press over the net
+      const press = bump(u, 0.34, 0.46, 0.68);
+      A.uaR = A.uaL = -0.2 * press;
+      A.st = 0.07 * bump(u, 0.22, 0.38, 0.55) - 0.05 * bump(u, 0.62, 0.74, 0.92);
+      break;
+    }
+    case 'cheer': A.st = 0.05 * Math.abs(Math.sin(t * 6.2)); break;   // the celebrations themselves are in loopPose
+  }
+  return A;
 }
 
 // ───────────────────────────────────────── createCharacter
@@ -1552,12 +1676,17 @@ export function createCharacter(kindId, team = 'player') {
   hitMesh.position.y = 1.05 * s;
   group.add(hitMesh);
 
+  // lit: a thin white outline (see addOutline); the procedural body gets its copy now, a model when it arrives
+  const outline = { mat: outlineMaterial(), hulls: [] };
+  outline.hulls.push(addOutline(mesh, outline.mat));
   const badge = new THREE.Sprite(badgeMaterial());
   badge.center.set(0.5, 0.1); badge.renderOrder = 10; badge.visible = false;
   group.add(badge);
   let badgeOn = false, badgeK = 0, badgeY = 0;
+  let cheerV = 0, cheers = 0;
+  let litT = 0, litPop = 0, litV = 0, aimYaw = null, aimPull = 0, aimW = 0, aimOff = 0, pullK = 0;
 
-  let model = null, disposed = false;
+  let model = null, disposed = false, lastT = 0;
   let mode = 'idle', seq = 0, once = false, u01 = 0, dur = 0.5, key = null;
   let runPh = Math.random() * 6, vx = 0, vz = 0, speed = kind.speed, seen = false;
   let dimTarget = 0, ice = 0, first = true, prevY = 0, blend = 1, blendDur = 0.2;
@@ -1629,12 +1758,31 @@ export function createCharacter(kindId, team = 'player') {
         break;
       }
       case 'portrait': { S('chestRX', 0.02); S('headRX', 0.02); out('ua#Z', 0.2); both('fa#X', -0.5); break; }
-      case 'cheer': {
-        const ph = t * 6.2 + seed, air = Math.abs(Math.sin(ph)), land = Math.max(0, 0.35 - air) * 2.2;
-        add('air', air * 0.26);
-        legs(0.15 + land, 0.15 + land); both('ft#X', air * 0.7);
-        out('ua#Z', 2.6 + Math.sin(ph * 2) * 0.14); both('fa#X', -0.45 + Math.sin(ph * 2) * 0.3); S('shrug', 1);
-        S('headRX', -0.25); S('headRZ', Math.sin(ph) * 0.08); S('chestRX', -0.12);
+      case 'call': {   // "give it to me": both arms up and wide in a V, waving, bouncing on the toes. The V reads from above.
+        const w = Math.sin(t * 6.5 + seed), b = Math.sin(t * 9 + seed), hopY = Math.max(0, b) * 0.09;
+        keyPose({ knees: 0.22 + Math.max(0, -b) * 0.25, toes: 0.5, wide: 0.13, hips: [0.0, 0, 0], chest: [-0.14, 0, w * 0.05], head: [-0.55, 0, w * 0.06],
+          both: [0.62, 2.12, 0.12], pole: [1, -0.1, -0.3], ext: [0.7, 0.7], shrug: 0.9 }, R, tgt);
+        add('hLx', w * 0.13); add('hRx', w * 0.13); add('hLy', Math.max(0, w) * 0.06); add('hRy', Math.max(0, -w) * 0.06); add('air', hopY);
+        break;
+      }
+      case 'cheer': {                                // three celebrations; a new one each time
+        const ph = t * 6.2 + seed;
+        if (cheerV === 0) {                          // jump with both fists up
+          const air = Math.abs(Math.sin(ph)), land = Math.max(0, 0.35 - air) * 2.2;
+          add('air', air * 0.32);
+          legs(0.15 + land, 0.15 + land); both('ft#X', air * 0.8);
+          out('ua#Z', 2.6 + Math.sin(ph * 2) * 0.14); both('fa#X', -0.45 + Math.sin(ph * 2) * 0.3); S('shrug', 1);
+          S('headRX', -0.3); S('headRZ', Math.sin(ph) * 0.08); S('chestRX', -0.15);
+        } else if (cheerV === 1) {                   // "yes!": knees bend, one fist pulls down hard, twice a second
+          const pull = Math.max(0, Math.sin(t * 8 + seed)), k = pull * pull;
+          keyPose({ knees: 0.6 + 0.6 * k, wide: 0.22, hips: [0.18 + 0.15 * k, 0, 0], chest: [0.15 + 0.3 * k, -0.25, 0], head: [-0.2 + 0.25 * k, -0.3, 0],
+            hR: [-0.3, 1.9 - 0.75 * k, 0.32], hL: [0.32, 1.0, 0.1], pR: [-1, -0.2, 0], ext: [0, 0.3], shrug: 0.5 }, R, tgt);
+        } else {                                     // points to the sky, leaning back, bouncing on the toes
+          const w = Math.sin(t * 3 + seed), hop = Math.abs(Math.sin(t * 6 + seed));
+          keyPose({ knees: 0.3 + 0.2 * (1 - hop), toes: 0.4, wide: 0.16, hips: [-0.06, w * 0.15, 0], chest: [-0.28, w * 0.2, 0.06], head: [-0.65, 0.15, 0],
+            hR: [-0.12, 2.18, 0.12], hL: [0.24, 1.25, 0.3], pR: [-1, 0, 0], pL: [1, -0.7, -0.3], ext: [0, -0.3], shrug: 0.8 }, R, tgt);
+          add('air', hop * 0.05);
+        }
         break;
       }
       case 'sad': {
@@ -1650,6 +1798,7 @@ export function createCharacter(kindId, team = 'player') {
     const isOnce = m in KEYS;
     if (!isOnce && m === mode && !once) return;
     from.set(cur); blend = 0;
+    if (m === 'cheer' && mode !== 'cheer') cheerV = (cheers++ + Math.floor(seed * 3)) % 3;
     mode = m; once = isOnce; u01 = 0; seq++;
     dur = isOnce ? Math.max(0.15, length || DUR[m]) : 0;
     blendDur = isOnce ? Math.min(0.1, dur * 0.22) : 0.2;
@@ -1685,8 +1834,11 @@ export function createCharacter(kindId, team = 'player') {
     },
     setDim(v) { dimTarget = Math.max(0, Math.min(1, v)); },
     setBadge(v) { badgeOn = !!v; },
+    setLit(v) { const on = v ? 1 : 0; if (on && !litT) litV = 5; litT = on; },
+    // yaw: where the line points, in the same terms as the match's yaw (atan2 of x and z); pull 0..1 = how far the drag goes
+    setAim(yaw, pull = 0) { aimYaw = yaw == null || !Number.isFinite(yaw) ? null : yaw; aimPull = Math.max(0, Math.min(1, pull || 0)); },
     update(dt, t) {
-      dt = Math.min(dt, 0.1);
+      dt = Math.min(dt, 0.1); lastT = t;
       const R = model?.rig || rig;
       // own ground speed, in the direction the character faces: drives stride, lean and backpedalling
       const gp = group.position;
@@ -1724,12 +1876,29 @@ export function createCharacter(kindId, team = 'player') {
       shards.visible = ice > 0.02;
       if (shards.visible) shards.scale.set(lerp(0.4, 1, ice), ice, lerp(0.4, 1, ice));
 
+      // lit: brighter body, warm rim, and a small hop in scale when it switches on
+      u.uLit.value += (litT - u.uLit.value) * damp(12, dt);
+      litV += (-litPop * 320 - litV * 16) * dt; litPop += litV * dt;
+      // the hit, louder (see accent): squash and stretch on top of the lit hop
+      const acc = accent(mode, once ? u01 : 0, t);
+      const stretch = acc.st * (1 - ice);
+      group.scale.set(1 + litPop * 0.08 - stretch * 0.5, 1 + litPop * 0.08 + stretch, 1 + litPop * 0.08 - stretch * 0.5);
+      outline.mat.opacity = smooth(0, 1, u.uLit.value);
+      for (const h of model ? model.hulls : outline.hulls) h.visible = u.uLit.value > 0.02;
+      // aim: turn toward the line and wind up, over whatever mode plays
+      aimW += ((aimYaw == null ? 0 : 1) - aimW) * damp(14, dt);
+      if (aimYaw != null) aimOff = Math.atan2(Math.sin(aimYaw - group.rotation.y), Math.cos(aimYaw - group.rotation.y));
+      pullK += ((aimYaw == null ? 0 : aimPull) - pullK) * damp(16, dt);
+      body.rotation.y = aimOff * aimW;
       if (model) {
-        model.update(dt, t, { mode, seq, once, dur, u: u01, pose: cur, ground, float: hover * s, stride: Math.max(0.6, speed / 3.4), dim: u.uDim.value, ice, flash: u.uFlash.value });
+        model.update(dt, t, { mode, seq, once, dur, u: u01, pose: cur, ground, float: hover * s, stride: Math.max(0.6, speed / 3.4), dim: u.uDim.value, ice, flash: u.uFlash.value, lit: u.uLit.value });
       } else {
         rig.solve(cur, 1, ground / s);
         updateExtras(dt, t);
       }
+      if (model) model.holder.rotation.y = model.yaw0 + aimOff * aimW;
+      if (pullK > 0.01) windUp(R, model ? model.holder : body, pullK);
+      if (mode !== 'frozen' && (once || mode === 'cheer')) turnBones(R, model ? model.holder : body, [['chest', acc.chest, true], ['uaR', acc.uaR], ['faR', acc.faR], ['uaL', acc.uaL]]);
 
       badgeK += ((badgeOn ? 1 : 0) - badgeK) * damp(badgeOn ? 12 : 18, dt);
       badge.visible = badgeK > 0.03;
@@ -1741,15 +1910,16 @@ export function createCharacter(kindId, team = 'player') {
     },
     get usingModel() { return !!model; },
     get rig() { return model?.rig || rig; }, // debug: solved hands are rig.arm.L.H / rig.arm.R.H
-    dispose() { disposed = true; mat.dispose(); model?.dispose(); },
+    dispose() { disposed = true; mat.dispose(); outline.mat.dispose(); model?.dispose(); },
   };
   hitMesh.userData.character = api;
 
   // GLB swap: synchronous if the model is already loaded, otherwise when it arrives
   const swap = (e) => {
     if (!e || model || disposed) return;
-    model = attachModel(e, kind, team, group);
+    model = attachModel(e, kind, team, group, outline);
     mesh.visible = false;
+    api.update(0, lastT);                              // posed before it is ever drawn: a model never shows its T-pose
   };
   const req = requestModel(id);
   if (req) { if (req.gltf) swap(req); else req.promise.then(swap); }
@@ -1856,6 +2026,18 @@ const BALL_STYLES = {
   meteor:  { a: 0x4a3a36, b: 0x3a2d2b, c: 0x55423c, seam: 0x1a1210, rough: 0.95, noise: 0.8, crack: 1, seamW: 0.0, glow: [0xff5a14, 2.2], trail: [0xffc04a, 0xd62a00, 0.36, 0.3, 1] },
   phantom: { a: 0xcfc0ff, b: 0x7be8d2, c: 0x8a5cff, seam: 0x35206e, rough: 0.3, em: 0x7a5cff, ei: 0.5, frost: 0.8, swirl: 1, opacity: 0.8, glow: [0x9a8cff, 1.8], trail: [0x9ffff0, 0x7a3cff, 0.28, 0.3, 0.85] },
 };
+// Charge, from the touches that built the hit: 0 plain, 1 faint, 2 glow, 3 hot, 4 perfect set.
+// One idea, turned up step by step: the ribbon gets longer and wider and the ball a little brighter, going from white
+// to a warm white. No sparks, no flicker, no red or yellow: a hot ball reads by length and light, not by colour.
+// glow: [colour, size, opacity], trail: [head, tail, width, seconds, strength]
+const CHARGE = [
+  null,
+  { glow: [0xffffff, 1.15, 0.16], trail: [0xffffff, 0xeef3ff, 0.18, 0.15, 0.75] },
+  { glow: [0xfff8ea, 1.3, 0.26], trail: [0xffffff, 0xfff3df, 0.21, 0.21, 0.85], em: 0xfff2dc, ei: 0.06 },
+  { glow: [0xfff0d6, 1.5, 0.36], trail: [0xfffcf4, 0xffdcae, 0.25, 0.28, 0.95], em: 0xffe2bc, ei: 0.14 },
+  { glow: [0xffffff, 1.75, 0.5], trail: [0xffffff, 0xffe7c2, 0.3, 0.38, 1], em: 0xfff6e8, ei: 0.26, pulse: true },
+];
+const SPARK_N = 28;
 let BALL_GEO = null, GLOW_TEX = null;
 function glowTexture() {
   if (!GLOW_TEX) {
@@ -1960,6 +2142,7 @@ export function createBall() {
   const skew = new THREE.Group(); // squash axis; the ball spins inside it
   const mesh = new THREE.Mesh(BALL_GEO, mat);
   mesh.castShadow = true;
+  mesh.renderOrder = 25;                               // after floor marks and particles
   skew.add(mesh); group.add(skew);
 
   const glowMat = new THREE.SpriteMaterial({ map: glowTexture(), color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.8 });
@@ -1968,19 +2151,64 @@ export function createBall() {
   group.add(glow);
   const tr = makeTrail();
   group.add(tr.mesh);
+  // sparks for charge 3 and 4: world positions, drawn around the ball
+  const spG = new THREE.BufferGeometry(), spP = new Float32Array(SPARK_N * 3), spC = new Float32Array(SPARK_N * 3);
+  spG.setAttribute('position', new THREE.BufferAttribute(spP, 3).setUsage(THREE.DynamicDrawUsage));
+  spG.setAttribute('color', new THREE.BufferAttribute(spC, 3).setUsage(THREE.DynamicDrawUsage));
+  const spM = new THREE.PointsMaterial({ size: 0.2, map: glowTexture(), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true });
+  const sparks = new THREE.Points(spG, spM); sparks.frustumCulled = false; sparks.renderOrder = 4; sparks.visible = false;
+  group.add(sparks);
+  const spark = Array.from({ length: SPARK_N }, () => ({ x: 0, y: -99, z: 0, vx: 0, vy: 0, vz: 0, life: 0, c: 0 }));
+  let spI = 0, spAcc = 0, charge = 0, chargeK = 0;
+  const sc = [new THREE.Color(), new THREE.Color()];
 
   let style = 'plain', opacity = 1, st = BALL_STYLES.plain, sq = 0, sqT = 1, fast = 0;
+  const tmp = new THREE.Color();
   const spin = new THREE.Quaternion(), axis = new THREE.Vector3(), V = new THREE.Vector3(), lastP = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0), dq = new THREE.Quaternion(), dirV = new THREE.Vector3(0, 1, 0);
   let seen = false;
-  const tmp = new THREE.Color();
   function applyOpacity() {
     const o = opacity * (st.opacity ?? 1);
     mat.opacity = o; mat.depthWrite = o > 0.5;
     mesh.castShadow = o > 0.5; mesh.visible = o > 0.01;
-    glowMat.opacity = 0.7 * opacity; glow.visible = !!st.glow && opacity > 0.01;
+    glowMat.opacity = (look.glow && look.glow[2] != null ? look.glow[2] : 0.7) * opacity; glow.visible = !!look.glow && opacity > 0.01;
+  }
+  // the trail and halo the ball shows now: its power style, made bigger by charge; a plain ball takes the charge's colours
+  const look = { trail: null, glow: null };
+  function setLook() {
+    const c = CHARGE[charge];
+    if (!c) { look.trail = st.trail; look.glow = st.glow || null; }
+    else if (style === 'plain') { look.trail = c.trail; look.glow = c.glow; }
+    else { const [a, b, w, secs, pw] = st.trail; look.trail = [a, b, w * (1 + 0.14 * charge), secs * (1 + 0.16 * charge), pw]; look.glow = st.glow ? [st.glow[0], st.glow[1] * (1 + 0.1 * charge)] : c.glow; }
+    tr.m.uniforms.uA.value.set(look.trail[0]); tr.m.uniforms.uB.value.set(look.trail[1]);
+    if (look.glow) { glowMat.color.set(look.glow[0]); glow.scale.setScalar(BALL_R * 2 * look.glow[1]); }
+    mat.emissive.set(c && style === 'plain' ? c.em || 0 : st.em || 0);
+    mat.emissiveIntensity = c && style === 'plain' ? c.ei || 0 : st.ei || 0;
+    if (c && c.sparks) { sc[0].set(c.sparks[0]); sc[1].set(c.sparks[1]); }
+    applyOpacity();
+  }
+  function updateSparks(dt) {
+    const c = CHARGE[charge], p = group.position;
+    if (c && c.sparks && fast > 2 && opacity > 0.3) {
+      spAcc += dt * (charge === 4 ? 90 : 60);
+      while (spAcc >= 1) {
+        spAcc--;
+        const q = spark[spI++ % SPARK_N], a = Math.random() * TAU, r = BALL_R * 0.8;
+        Object.assign(q, { x: p.x + Math.cos(a) * r, y: p.y + Math.sin(a) * r, z: p.z + (Math.random() - 0.5) * r, vx: -V.x * 0.12 + (Math.random() - 0.5), vy: -V.y * 0.12 + Math.random() * 0.8, vz: -V.z * 0.12 + (Math.random() - 0.5), life: 0.32 + Math.random() * 0.2, c: Math.random() });
+      }
+    }
+    let any = false;
+    for (let i = 0; i < SPARK_N; i++) {
+      const q = spark[i];
+      if (q.life > 0) { q.life -= dt; q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt; q.vy -= 3 * dt; any = true; }
+      const k = Math.max(0, q.life / 0.5);
+      spP[i * 3] = q.x - p.x; spP[i * 3 + 1] = q.life > 0 ? q.y - p.y : -99; spP[i * 3 + 2] = q.z - p.z;
+      tmp.copy(sc[0]).lerp(sc[1], q.c).multiplyScalar(k); spC[i * 3] = tmp.r; spC[i * 3 + 1] = tmp.g; spC[i * 3 + 2] = tmp.b;
+    }
+    sparks.visible = any;
+    if (any) { spG.attributes.position.needsUpdate = true; spG.attributes.color.needsUpdate = true; }
   }
   function updateTrail(dt, t) {
-    const h = tr.hist, p = group.position, [, , width, secs, power] = st.trail;
+    const h = tr.hist, p = group.position, [, , width, secs, power] = look.trail;
     if (h.length && h[0].distanceToSquared(p) > 6) h.length = 0; // teleported
     if (dt > 0) { const v = h.length > 40 ? h.pop() : new THREE.Vector3(); v.copy(p); v.t = t; h.unshift(v); }
     while (h.length > 2 && t - h[h.length - 1].t > secs + 0.1) h.pop();
@@ -2010,10 +2238,10 @@ export function createBall() {
       u.uSeamW.value = st.seamW ?? 0.014; u.uNoise.value = st.noise || 0; u.uFrost.value = st.frost || 0; u.uCrack.value = st.crack || 0; u.uSwirl.value = st.swirl || 0;
       mat.roughness = st.rough;
       mat.emissive.set(st.em || 0); mat.emissiveIntensity = st.ei || 0;
-      if (st.glow) { glowMat.color.set(st.glow[0]); glow.scale.setScalar(BALL_R * 2 * st.glow[1]); }
-      tr.m.uniforms.uA.value.set(st.trail[0]); tr.m.uniforms.uB.value.set(st.trail[1]);
-      applyOpacity();
+      setLook();
     },
+    get charge() { return charge; },
+    setCharge(n) { const c = Math.max(0, Math.min(4, Math.round(n) || 0)); if (c !== charge) { charge = c; setLook(); } },
     setOpacity(a) { opacity = Math.max(0, Math.min(1, a)); applyOpacity(); },
     squash(amount = 1) { sq = Math.max(0, Math.min(1, amount)); sqT = 0; }, // flattens at once, then rings out
     update(dt, t, vel) {
@@ -2037,14 +2265,66 @@ export function createBall() {
       if (style === 'twin') {
         const w = 0.5 + 0.5 * Math.sin(t * 6);
         glowMat.color.copy(tmp.set(0xb57bff).lerp(col(0xff7ad9), w)); mat.emissiveIntensity = 0.25 + 0.25 * w;
-      } else if (style === 'fire' || style === 'meteor') {
-        glow.scale.setScalar(BALL_R * 2 * st.glow[1] * (0.95 + 0.08 * Math.sin(t * 17)));
+      } else if (look.glow && (style === 'fire' || style === 'meteor')) {
+        glow.scale.setScalar(BALL_R * 2 * look.glow[1] * (0.95 + 0.08 * Math.sin(t * 17)));
+      } else if (charge === 4 && style === 'plain') {                 // a perfect set breathes, slowly
+        const b = 0.5 + 0.5 * Math.sin(t * 7);
+        glow.scale.setScalar(BALL_R * 2 * look.glow[1] * (0.96 + 0.06 * b)); mat.emissiveIntensity = CHARGE[4].ei * (0.85 + 0.3 * b);
       } else if (style === 'ghost' || style === 'phantom') glowMat.opacity = (0.5 + 0.22 * Math.sin(t * 4)) * opacity;
       updateTrail(dt, t);
+      updateSparks(dt);
     },
-    dispose() { mat.dispose(); glowMat.dispose(); tr.g.dispose(); tr.m.dispose(); },
+    dispose() { mat.dispose(); glowMat.dispose(); tr.g.dispose(); tr.m.dispose(); spG.dispose(); spM.dispose(); },
   };
   api.setStyle('plain');
+  return api;
+}
+
+// ───────────────────────────────────────── landing circle (controls v2)
+// The only mark on the floor: one small, thin, white circle. It says "the ball lands here" (or, while the person
+// drags a spike, "it will land here"). About 0.5 m across, it tightens a little as the ball comes down, and it is
+// dashed when the ball will land out. A soft dark edge keeps it readable on bright grass and on the white lines.
+const FLOOR_PLANE = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+const LAND = { span: 0.8, r0: 0.27, r1: 0.215, line: 0.055, edge: 0.05, dashes: 12 };
+function createLandingCircle(scene) {
+  const u = { uR: { value: LAND.r0 }, uOut: { value: 0 }, uA: { value: 1 } };
+  const m = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, uniforms: u,
+    vertexShader: `varying vec2 vP; void main(){ vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+    fragmentShader: `uniform float uR, uOut, uA; varying vec2 vP;
+      void main(){
+        float r = length(vP) * ${LAND.span.toFixed(3)}, aa = fwidth(r) * 0.75 + 1e-5, d = abs(r - uR), hw = ${(LAND.line / 2).toFixed(4)};
+        float line = 1.0 - smoothstep(hw - aa, hw + aa, d);
+        float edge = 1.0 - smoothstep(hw, hw + ${LAND.edge.toFixed(3)}, d);           // soft dark edge, not an outline
+        float a = atan(vP.y, vP.x) / 6.2831853 * ${LAND.dashes.toFixed(1)}, fa = fwidth(a) + 1e-5;
+        float dash = mix(1.0, 1.0 - smoothstep(0.3 - fa, 0.3 + fa, abs(fract(a) - 0.5)), uOut);   // 60 % drawn
+        gl_FragColor = vec4(mix(vec3(0.02, 0.05, 0.03), vec3(1.0), line), max(line, edge * edge * 0.34) * dash * uA);
+        #include <colorspace_fragment>
+      }`,
+  });
+  const mesh = new THREE.Mesh(FLOOR_PLANE, m);
+  mesh.position.y = 0.02; mesh.renderOrder = 2; mesh.scale.setScalar(LAND.span);
+  const group = new THREE.Group(); group.name = 'landing'; group.add(mesh); scene.add(group);
+  let born = 0, p = 0, covered = false, cov = 0, lastT = 0;
+  // a short settle when it appears (0.14 s): it arrives, it does not blink on. `covered` fades it out (0.12 s):
+  // once a player stands on the spot the circle has done its job, and it must never sit under a character.
+  mesh.onBeforeRender = () => {
+    const now = performance.now() / 1000, dt = Math.min(0.1, Math.max(0, now - lastT)); lastT = now;
+    cov = Math.max(0, Math.min(1, cov + (covered ? dt : -dt) / 0.12));
+    const k = Math.min(1, (now - born) / 0.14), e = 1 - (1 - k) * (1 - k);
+    u.uA.value = e * (1 - cov); u.uR.value = lerp(LAND.r0, LAND.r1, smooth(0, 1, p)) * (1 + 0.12 * (1 - e));
+  };
+  const api = {
+    group,
+    // set(progress, { out, covered }). covered: a player is on the spot, so the circle fades away.
+    // An older call with a colour second is accepted; the circle is always white.
+    set(progress, opts = {}, legacy) {
+      if (typeof opts !== 'object' || opts === null) opts = legacy || {};
+      p = Math.max(0, Math.min(1, progress || 0)); u.uOut.value = opts.out ? 1 : 0; covered = !!opts.covered;
+    },
+    setVisible(v) { if (v && !group.visible) { born = performance.now() / 1000; cov = covered ? 1 : 0; } group.visible = !!v; },
+  };
+  group.visible = false;
   return api;
 }
 
@@ -2247,36 +2527,8 @@ export function createFx(scene) {
     w.mesh.visible = true;
   }
 
-  // Soft spot where the ball will land. No outline: light gathers and tightens as the ball comes down.
-  function createLanding() {
-    const m = new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-      uniforms: { uColor: { value: new THREE.Color(0xffffff) }, uP: { value: 0 } },
-      vertexShader: `varying vec2 vP; void main(){ vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-      fragmentShader: `uniform vec3 uColor; uniform float uP; varying vec2 vP;
-        void main(){
-          float r2 = dot(vP, vP), fade = 1.0 - smoothstep(0.55, 1.0, r2);
-          float wide = exp(-r2 * 3.2) * mix(0.42, 0.5, uP), core = exp(-r2 * mix(9.0, 16.0, uP)) * mix(0.1, 0.6, uP);
-          gl_FragColor = vec4(mix(uColor, vec3(1.0), 0.15 + 0.6 * core), (wide + core) * fade);
-          #include <colorspace_fragment>
-        }`,
-    });
-    const mesh = new THREE.Mesh(FX_PLANE_GEO, m);
-    mesh.position.y = 0.022; mesh.renderOrder = 1;
-    const group = new THREE.Group();
-    group.add(mesh); scene.add(group);
-    const api = {
-      group,
-      set(progress, color = 0xffffff) {
-        const p = Math.max(0, Math.min(1, progress));
-        m.uniforms.uP.value = p; m.uniforms.uColor.value.copy(col(color));
-        mesh.scale.setScalar(lerp(1.25, 0.72, smooth(0, 1, p)));
-      },
-      setVisible(v) { group.visible = !!v; },
-    };
-    api.set(0);
-    return api;
-  }
+  // the one floor mark (createLandingCircle above)
+  const createLanding = () => createLandingCircle(scene);
 
   function createShadow() {
     const m = new THREE.ShaderMaterial({

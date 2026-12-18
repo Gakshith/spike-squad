@@ -1,8 +1,9 @@
 # Game shell notes
 
 What the play lane's files do: `index.html`, `src/main.js`, `src/net.js`, `src/relay.js`, `src/input.js`, `src/hud.js`, `src/sound.js`,
-`src/ui.css`, `src/stubs/*`. The shell holds no rules. It reads `match.state`, plays the events of `match.step`, and
-sends `match.tap` and `match.swipe`. Rules and their numbers are in `src/match.js` (`docs/match-notes.md`).
+`src/ui.css`. The shell holds no rules. It reads `match.state`, plays the events of `match.step`, and sends `match.release(v)`
+and `match.tap(id | null)`. Controls v2 (`docs/controls-v2.md`): **drag, let go**: the players show the aim, the ball goes there; tap to block or save.
+Rules and their numbers are in `src/match.js` (`docs/match-notes.md`).
 
 ## Run
 
@@ -17,30 +18,47 @@ sends `match.tap` and `match.swipe`. Rules and their numbers are in `src/match.j
 | `&stub=1` | Stubs for everything. `&stub=match` or `&stub=arena,characters` replaces only those. |
 | `?room=CODE#k=SECRET` | Opens the invitation to a friend's room. Without `#k=` it works like a typed code. |
 | `&lag=N` `&relay=1` | Testing live play: hold back everything this phone sends by N ms; make the direct route impossible, so the backup route is used. |
-| `&seed=N` `&to=N` `&rival=` `&skill=` | Fixed seed, points to win, rival bot, your bot in auto mode. |
+| `&seed=N` `&to=N` `&rival=` `&skill=` | Fixed seed, points to win, rival bot, your bot in auto mode (`casual`, `good`). |
+| `&powers=0\|1` | Powers off or on. Without it, a phone's first match has none (`localStorage` `spikesquad.played`, set when a match ends). |
 
 If a real module fails to load or is not contract v2, its stub is used, with a console warning and a `STUB name` line in
-`<pre id="debuglog">`. Each match also writes one line there. `window.__spike` has `state`, `match`, `stats`,
-`place(charId)`, `charAt(x, y)` and `courtDirection(dx, dy)` for tests.
+`<pre id="debuglog">`. Each match also writes one line there (passes, spikes, drops, cancels, perfect sets).
+`window.__spike` has `state`, `match`, `stats`, `drag`, `place(charId)`, `charAt(x, y, ids)`, `toView(dx, dy)` and `metres()` for tests.
 
 ## Input (`src/input.js`)
 
-- **Swipe** = 24 px within the last 90 ms, or 48 px from the first touch at any speed. Looking only at the last 90 ms lets a
-  thumb rest on the glass, wait for green and then flick.
-- It fires while the finger is still moving, so the bar stops about 24 ms into a normal flick, not at the lift.
-  On the lift an attack gets the direction of the whole stroke (`match.swipe` again: the rules keep the first timing).
-- **Tap** = lifted within 0.7 s without becoming a swipe. The place of the first touch counts.
-- A tap goes to the closest body on screen within 62 px. Characters who can act now win near ties.
-- **Aim:** the swipe is laid on the court at the hitter's own place on screen, so the ball follows the line the finger drew.
-- Fingers are read separately, so a resting second finger blocks nothing. Elements inside `[data-ui]` are normal buttons.
+- One finger. A press becomes a **drag** once it moves 8 px; `onStart`, then `onMove` with dx, dy from where it went down, then `onEnd`.
+  A second finger is ignored until the first lifts. `pointercancel` (a call, an edge swipe) ends the drag with nothing sent.
+- A **tap** is a press that never moved and lifted within 0.45 s. The place it went down counts.
+- A **flick** is a fast short upward stroke (over 0.75 px/ms in its last 90 ms, under 230 ms and 110 px in all). It can be so quick that
+  it never leaves the 8 px; it still counts.
 - Page scroll, pinch, double-tap zoom and long-press menus are blocked by `touch-action: none` plus `preventDefault` on
-  touch and gesture events (iOS Safari needs the second part).
+  touch and gesture events (iOS Safari needs the second part). Elements inside `[data-ui]` are normal buttons.
+
+## Aim (`src/main.js`)
+
+- **Metres.** A drag is read in the viewer's own view: right is +x, up the screen is +z (toward the net). The whole court (18 m) is
+  45 % of the screen height, so `AIM.dead` (0.6 m) is about 13 px on a 812 px screen. Host and guest feel the same.
+- **Every move** calls `resolveAim(view.play, v, the teammate it locked before)`. **No line, beam, arrow or glow is ever drawn**
+  (owner, 2026-12-17). The aim is told by the players: the hitter is lit (`setLit`) and turns and winds up along the aim
+  (`setAim(yaw, pull)`, pull grows with the length up to 9 m); for a pass the chosen teammate is lit too and goes to `'call'`, the rest of
+  the team dims (match.js sets `'call'` on the queued target after the release; main.js sets it only while the finger drags); for a spike one small white circle (`fx.createLanding()`) sits on the rival floor at the spot. A new lock clicks.
+- **Let go** sends `release(v)`. What the aim showed stays until the ball has gone there: the chosen teammate stays lit until the pass
+  arrives; the spike circle stays until the hit, then the landing circle takes over. A tap-pass or an earlier release shows the same way.
+- **Cancel**: back inside `AIM.dead`, then let go. Nothing is sent; what was queued before stays.
+- **Flick**: a flick shorter than 4 m becomes `{ x: 0, z: 30 }`, a spike straight ahead (the rules clamp it into the court).
+- **Finger still down** when the ball arrives: 0.1 s before contact the current aim is sent, and the drag is spent; its lift does
+  nothing. The same when the play changes under the finger. The next touch needs a new drag.
+- **Tap**: on a teammate who is one of the choices = pass (within 62 px of their body on screen). During `block` or `save`, a tap
+  anywhere = `tap(null)`. Other taps do nothing.
+- A drag can start before the ball is ours; it starts drawing the moment there is a play.
 
 ## Loop (`src/main.js`)
 
 - `match.step` always gets 1/120 s. Positions are drawn between the last two steps. A jump of more than 0.8 m in one step
   is not blended.
-- Hit-stop pauses match and drawing together: 0.06 s green, 0.04 block, 0.025 white. Off when `speed` > 1.
+- Hit-stop pauses match and drawing together: a spike 0.035 / 0.05 / 0.07 / 0.085 s by charge 1 to 4, a block 0.045, a green serve 0.05.
+  Off when `speed` > 1 and on the guest (the host's freeze arrives in its pictures).
 - Shake amounts, vibration patterns and tap reach are in `FEEL` at the top of the file. `prefers-reduced-motion` cuts
   shake and hit-stop to 30 %.
 - Pixel ratio starts at min(device, 2). If more than half of 90 frames take over 21 ms it drops by 0.25, down to 1.
@@ -48,18 +66,24 @@ If a real module fails to load or is not contract v2, its stub is used, with a c
 
 ## HUD (`src/hud.js`)
 
-- Score, a ball dot at the serving side, touches 1-2-3 in the colour of the team that has the ball.
-- Cards: SERVE, GO, FAR, ON IT, BEST (suggested pass, also `setBadge` above the head), PASS (chosen), BLOCK, ICED.
-- Power bar: the same for serve and attack, beside the hitter, on the left when the hitter is near the right edge. Faded
-  while a pass is queued. `Perfect`, `Early` or `Late` shows at the swipe: green, white or pink by the part that was hit.
-- Hint line from `state.ask`. Each of serve, receive, pass, attack and block stops being explained after the player has done it 3 times
-  (`localStorage` `spikesquad.learned`).
-- Landing spot: yellow on your side, white on theirs (blue and red were hard to see on the turf).
-- Epic save: dark edges, "Swipe!" and a bar with the time left. The slow motion itself comes from `state.timeScale`.
+- Score and a ball dot at the serving side. Nothing else at the edges: the court is the screen.
+- The serve bar, beside the server (the only bar left). The touch count is on the ball itself (`ball.setCharge`: 1, 2, 3, and 4
+  for a perfect set on touch 3); a spike in the air keeps its own charge.
+- One hint line, at most eight words, gone while a finger is down and after the player has done that thing 3 times
+  (`localStorage` `spikesquad.learned2`): "Drag, then let go on green", "Drag to a teammate, or over the net", "Drag over the net!",
+  "Tap to block!". Hints never stop the game.
+- Serve clock: not serving within `T.serve.auto` (8 s) is a fault, so a thin white strip beside the serve bar runs down, and the bar
+  shakes in the last 3 s.
+- Words over a player: "Perfect" (charge 4 spike), "Perfect set", "Block!", "Saved!", "Frozen".
+- Landing circle (`fx.createLanding`, small and white, dashed when out) for every ball over the net. It stays 1.2 s where a ball fell.
+  When a player stands within 0.8 m of a circle it gets `covered` and fades: never a circle under a character.
+- No warm colour on the court: every burst is white and small, a power ball's own trail is drawn at 30 per second, the charge is
+  only `ball.setCharge`. Hints, "Tap!", the countdown and point toasts are white on ink. Only the serve bar keeps green and red.
+- Epic save (offered for the last 0.6 s, no slow motion): dark edges and a big "Tap!", shown at once with no fade-in.
 
 ## Live: two phones (`src/net.js`, the live part of `src/main.js`)
 
-The host's phone runs the only `match.js`. The guest draws what it receives, turned half a turn, and sends taps and swipes.
+The host's phone runs the only `match.js`. The guest draws what it receives, turned half a turn, and sends releases and taps.
 `net.js` and PeerJS load only when someone opens a room; a bot match makes no network requests for them.
 
 - **Finding each other.** The room code is five consonants; the PeerJS id is `spike-squad-live-` + code. The host keeps code and
@@ -68,7 +92,12 @@ The host's phone runs the only `match.js`. The guest draws what it receives, tur
 - **Lines.** One WebRTC connection with two channels: PeerJS's ordered one (events, inputs, hello, ping) and an unordered
   one without resending for snapshots (25 a second, about 475 bytes each, one more right after an event or input).
 - **Guest drawing.** It draws 50 to 220 ms behind the newest snapshot, as much as the arrival times need (about 60 ms on a quiet line).
-  Its own taps and swipes show at once and are kept until a snapshot says the host has read them.
+  It resolves its own aim with `resolveAim` on its own copy of `view.play`, so the aim never waits for the network. Its releases and
+  taps show at once (the queued pass or spike, the stopped serve bar) and are kept until a snapshot says the host has read them.
+- **Inputs.** `{ a: 'release', x, z, at }` and `{ a: 'tap', c: 0..5 | -1, at }`. `v` stays in the guest's own view, which is the view
+  `releaseAs('rival', v)` takes, so the host does not turn it. `c: -1` is a tap anywhere (block or save).
+- **Snapshots** carry the guest's `view('rival')`: ask, the serve bar, and its `play` (charge, hands, contactIn, window, up to three
+  choices with combo, queued, perfect, open spots). Balls carry charge, the pass in flight and the landing with `out`.
   Inputs carry `at`, the match time the guest was looking at, so the bar is judged as the guest saw it.
 - **Pause.** The host stops the match when the other phone says it went to the background or is silent for 2.5 s. When both are
   back there is a 3-2-1. The countdown travels in the snapshots, so both phones show the same one.
@@ -83,7 +112,7 @@ The host's phone runs the only `match.js`. The guest draws what it receives, tur
 
 - Match to 7 (7-3) and rematch. Over these matches both sides served, attacked on touch 1, 2 and 3, blocked and made an epic save.
 - Room open in about 1.5 s, join to connected in 1.7 to 4.8 s.
-- Guest swipes judged as shown: 9 of 9 with no added delay, 11 of 11 with +150 ms round trip, 14 of 14 with +300 ms.
+- (controls v1) Guest swipes judged as shown: 9 of 9 with no added delay, 11 of 11 with +150 ms round trip, 14 of 14 with +300 ms.
 - Phone asleep 12 s (whole browser stopped): the other side paused within 2.8 s at most; same score; both going again within 0.2 s of each other.
 - Connection killed on either side: playing again about 4 s later, countdown included. Page reload: the same.
 - Host in the background for 70 s with the link shared: connected 0.3 s after it came back, same code.
@@ -114,46 +143,64 @@ Measured on 2026-12-15 (two Chrome processes on one Mac in California, `&relay=1
 | Tap on "Join match" to connected | 7.5 to 9 s, of which 6 s is the direct try |
 | One way through EMQX, both phones on the same of its two machines | about 35 ms, 9 in 10 under 130 ms |
 | One way through EMQX on different machines, or HiveMQ | about 165 to 180 ms, 9 in 10 under 250 ms |
-| Guest swipes judged as shown, final version | 14 of 14 (one match on each broker) |
+| (controls v1) Guest swipes judged as shown | 14 of 14 (one match on each broker) |
 | the same before the guest took the fastest broker | 20 of 23, the misses on slow connections |
 
 Match to 7 (7-3) and rematch, phone asleep on either side, network gone for 3.5 s on either side, reload, bot and back, typed code, PeerJS blocked: all worked.
 A lost line is noticed after 4 to 5 s here, 2.5 to 3 s on the direct route.
 
 Limits: these brokers are free, for testing, and promise nothing. `test.mosquitto.org` and `mqtt.eclipseprojects.io` refused the connection from here.
-The rules accept an input at most 0.35 s old. Slow connections come close to that, and a late swipe then counts as later than it looked.
+The rules accept an input at most 0.35 s old. Slow connections come close to that, and a late release then counts as later than it looked.
 A real TURN service is still the better answer if many people play.
 
-## Tutorial call sites (`src/main.js`)
+## Tutorial
 
-The lessons are in `src/tutorial.js` (`docs/tutorial-notes.md`). The shell only starts it, asks it before each tap and swipe, gives it
-the events, and multiplies time by what `step` returns.
+None for now (owner, 2026-12-17: settle the controls first). Play starts a match; `src/tutorial.js` is not imported and there is no
+"How to play" button. The start screen shows three steps: Drag (toward a teammate, or over the net), Let go (the ball goes there),
+Tap (to block or save).
 
-- "Play the bot" starts it when `localStorage` `spikesquad.tutorial` is empty; "How to play" starts it any time. Finishing
-  or skipping starts a normal match. `?auto=1`, "Play a friend" and invite links never start it; the invitation shows the three rules instead.
-- Every call goes through `coached()`. If the file is missing or broken, or throws at any moment, a normal match starts and
-  the console has one warning. A speed that is not a number counts as 1.
-- Checked on 2026-12-15 in the real game: all lessons by touch, following the coach's hand, in 60 s; skip; replay; a missing file, a
-  syntax error, a throw at the start and one during a lesson.
+## Sound and motion (`src/sound.js`, events in `src/main.js`)
 
-## Sound and vibration (`src/sound.js`)
+All sound is made with WebAudio, no files. Every sound has a motion that says the same thing, so the game is clear with sound off.
 
-All made with WebAudio, no files. A green hit has a click, a body and a low thump; white has less, red is dull.
-Vibration uses `navigator.vibrate` where it exists (Android Chrome). iPhone browsers do not have it, so shake carries the hit there.
+| Moment | Sound | Motion | Vibration |
+| --- | --- | --- | --- |
+| Drag | soft stretch, pitch and brightness rise with the line's length | the hitter leans back and looks along the line | |
+| Aim locks on a teammate | small click | the teammate lights up and raises their hands (`call`), others dim | 5 ms |
+| Pass, touch 1 / 2 | light pop, a step higher on touch 2 | ball squashes a little, dust on touch 1, the ball's charge glows | 10 ms |
+| Spike, charge 1 to 4 | deep smack, bigger with the charge | freeze 35 to 85 ms, shake, burst, fire trail from charge 3 | 28 ms |
+| Perfect set | three rising notes, then the smack | "Perfect set", bright trail (charge 4) | |
+| Serve green / white / red | smash / smack / dull tap | burst and shake by colour | 28 / 10 ms |
+| Block | hard thud | burst, freeze, shake, "Block!" | 18 ms |
+| Drop | dull bounce and a crowd sigh | the player reaches too late (`miss`, rules), the circle stays where it fell | 8-40-8 ms |
+| Point won / lost | crowd roar / two falling notes | scorers cheer (rules), score bumps, small shake | |
+
+Vibration uses `navigator.vibrate` where it exists (Android Chrome). iPhone browsers do not have it, so freeze and shake carry the hit there.
 Audio starts at the first touch. The mute button also stops vibration and is remembered (`spikesquad.muted`).
 
-## Checked on 2026-12-15 (desktop Chrome, emulated phone, real touch events, 375 x 812)
+## Checked on 2026-12-17, controls v2 (desktop Chrome, emulated phone, 375 x 812)
 
-- Serve, receive, pass, attacks on touch 1, 2 and 3, block, epic save, combos, freeze, end screen, rematch (under 0.1 s).
-- Start and end screens also at 375 x 667.
-- Six `?auto=1&speed=20` matches: 7-3, 7-5, 7-4, 7-6, 7-4, 7-2. Only console errors: missing `wisp.glb` and `milo.glb`.
-- 60 fps at pixel ratio 2 on the Mac, about 50 draw calls and 300,000 triangles.
-- In Node, a slow beginner who only taps (no swipes, 0.6 s to react) won 4 of 20 and had 22 contacts per point.
+The Mac was at load 25 to 60 from other work the whole time, so outside touch commands arrived hundreds of ms late.
+- **Real touch events** (CDP touch, the way a finger reaches the page): serve with drag and bar, drag-pass to each slot,
+  tap-pass, spike on touches 1, 2 and 3, block tap, save tap, a perfect set (charge 4), cancel, a finger held past contact (its line
+  is sent 0.1 s before contact and the ball is played).
+- **Full matches** with an in-page player that sends pointer events to the same listeners at a person's pace (reacts 0.25 to 0.5 s
+  after a play starts, drags for 150 ms): two matches to 7 (2-7, 1-7). Between them: passes to left, mid and right on touches 1 and 2,
+  spikes on touches 1, 2 and 3, 20 blocks, 8 saves, 17 perfect sets, one deliberate drop, one cancel, serves green, white and red.
+- **Live**, two Chrome processes over the real broker, both sides played by the in-page player: one match to 2 on the direct route
+  (132 s, host 0-2, guest 2-0) and one on the backup route (102 s). A match to 5 on the direct route reached 3-3 in 8 minutes.
+  In Node, the guest's choices matched the host's in 785 of 785 checks.
+- Frame time while dragging the line: 16.7 ms median, 33 ms at the 95th percentile (pixel ratio 2, 52 draw calls), on the loaded Mac.
+- After the aim lines were removed (same day): rematch on the direct route (the first serve changes side), and a match to 3 by the in-page player (89 s, 58 touches) and live matches to 1 on
+  both routes (direct 118 s, backup 27 s). The landing circle was still the old large yellow one in `src/characters.js` at the time.
+- Console: only the missing `wisp.glb` and `milo.glb`.
 
 ## Open
 
+- Rallies between two good players are very long: 79 touches in one, 3-3 after 8 minutes. The contract asks for 3 to 5 crossings.
+- `land` events have no `out`; the circle that stays where a ball fell decides it from the court lines itself.
+
 - Live play, on either route, was not tried on real phones or over mobile data; both browsers were on one Mac, so the delay was added in software.
-- The stub match has no second player, so `?stub=match` disables "Play a friend".
 - Not tried on a real iPhone or Android phone, nor in iOS Safari. Sound was checked for errors, not listened to.
 - Loading takes about 3 to 5 s on a Mac, mostly arena textures, character geometry and shaders. A phone will be slower.
 - The fonts come from Google Fonts; offline the page falls back to system fonts. The contract says no network assets.

@@ -3,6 +3,56 @@
 `src/characters.js` implements the characters section of `module-contract.md` v2: six characters, the ball and the
 effects. Preview: `preview_characters.html` (any static server).
 
+
+## Controls v2 (feel)
+
+What `docs/controls-v2.md` asks of this file. The aim is told by the characters and one small white circle.
+There are no lines, beams, arrows, rings at teammates, cross-hairs or floor glows anywhere. `fx.createAimLine` and
+`fx.createOpen` are gone. Preview: `preview_characters.html?view=feel&scene=pass|spike|serve|landing|charge`, on the real arena
+from the game camera; add `pause=<s>` to hold a moment.
+
+- `landing = fx.createLanding()`: **the only mark on the floor.**
+  - One thin white circle (5.5 cm line, about 2 px on a phone) with a soft dark edge, so it reads on bright grass and on the white lines.
+  - About 0.54 m across, tightening to 0.43 m as `progress` goes 0 to 1. Always white.
+  - `{ out: true }` draws the same circle in 12 dashes.
+  - It settles in over 0.14 s when it appears.
+  - Calls: `landing.group.position` for the place, then `set(progress, { out, covered })` every frame, and `setVisible(v)`.
+  - `covered: true` fades it out in 0.12 s. Use it once a player stands on the spot: a circle must never sit under a character.
+    `main.js` does not pass it yet (see Known gaps).
+  - An older `set(progress, colour, opts)` call still works; the colour is ignored.
+- `character.setLit(v)`: a **thin white outline**, 1.6 CSS px at any distance, plus a faint white rim and a small size hop when it switches on.
+  - The outline is a back-face copy of the body that shares its skeleton, pushed out along the normals in screen space.
+    It hugs the silhouette, so nothing lands on the ground and nothing glows.
+  - The procedural body and every skinned mesh of a GLB get one. It costs one draw call per skinned mesh, and only while lit.
+- `character.setDim(v)`: greys and darkens the body. `main.js` dims the teammates who are not in the line by 0.6, so the
+  lit, calling teammate is the only bright, outlined, moving figure on our side.
+- `character.setAim(yaw | null, pull)`: `yaw` is in the same terms as `state.chars[].yaw`.
+  - The body turns to the aim and winds up by `pull`: chest back, hitting arm cocked behind the head, other arm ahead.
+  - This sits on top of any mode or clip, for procedural and GLB bodies alike.
+- `call` (loop): both arms up and wide in a V, hands waving, bouncing on the toes. Chosen because a V still reads from the high game camera,
+  where arms straight up are foreshortened to nothing. `miss` (one-shot, about 1.3 s): lunges, reaches too late, ends on one knee.
+  The GLB files have no clips for them, so their bones are posed by code.
+- `ball.setCharge(n)`: one idea turned up step by step.
+  - The ribbon gets longer and wider and the ball a little brighter, from white (1) to warm white (3), with no sparks and no flicker.
+  - 4 (perfect set) is the longest, brightest ribbon and breathes slowly. A power style keeps its colours; charge only lengthens its ribbon.
+- **No T-pose:**
+  - A model is posed the moment it arrives.
+  - Clip changes no longer use the mixer's `crossFadeTo`. When two fades overlap (ready, run, ready within 0.16 s), its weights add up
+    to less than 1, and three.js fills the gap with the bind pose, which is a T-pose.
+  - Now exactly one action plays at weight 1, and every bone eases from a snapshot of the pose on screen.
+  - A check for straight-out arms found none in any preview view, in WebKit, or in about 2 minutes of real play.
+    The only hits were arms sweeping down through level for one frame after a cheer.
+- **Hits are posed by code on every rigged body** (`MODEL_OPTIONS.hitClips = false`):
+  - Set, spike, serve, block, dive, miss and cheer use the key poses in `KEYS`, so all six bodies get the same anticipation and
+    follow-through, and the hands meet the ball exactly.
+  - Loops (idle, ready, run, sad) still play the files' clips.
+  - On top of that, an accent at the contact (`accent`): the spike and serve arch back and whip through, the set dips and pushes,
+    the dig drops and lifts, the block presses over the net, and `cheer` pumps.
+  - At game size each hit reads as load, contact, follow-through (see `13_hits_at_game_size.png`).
+- `cheer` has three celebrations (jump with both fists up, a "yes!" fist pull, pointing to the sky); each new point picks the next one.
+
+Screenshots: `projects/spike-squad/artifacts/controls-v2/feel/` (01 to 16 from the preview, 20 to 24 from a real match against the bot).
+
 ## How a character works
 
 - `createCharacter(kind, team)` returns at once with a **procedural figure**. If `models/<id>.glb` (or
@@ -58,7 +108,7 @@ of the forearm). Measured on the solved bones, not on the mesh:
 - Styles: `plain fire ice twin heavy ghost clean steam meteor phantom`. An unknown style falls back to `plain`.
 - `update(dt, t, vel)`: topspin follows `vel` (or the group's own movement), slight stretch when fast. Call `squash(0..1)`
   at a contact or bounce. The ribbon trail is part of the ball; `fx.trail(pos, style)` adds the particles for powers.
-- `fx.dust(pos)`, `fx.createLanding()` (soft glow, tightens with progress, no outline), `fx.createShadow()`.
+- `fx.dust(pos)`, `fx.createLanding()` (the small white circle above), `fx.createShadow()`.
   `fx.shockwave()` is now a ragged dust front with rubble.
 - Glow particles are half additive, half covering: pure additive turned white on the bright court.
 
@@ -68,6 +118,8 @@ of the forearm). Measured on the solved bones, not on the mesh:
 | --- | --- | --- |
 | 4 GLB kinds + procedural Wisp and Milo | 24 | 168k |
 | all procedural | 24 | 205k |
+
+A lit character adds its outline: one draw call per skinned mesh (two lit at most). In a real match against the bot at 375x812, pixel ratio 2, on this Mac: median 59.9 fps, 95th percentile frame 17.4 ms, no frame over 25 ms in about 40 s. **Not tested on a real phone.**
 
 - 2 draw calls per character (body + shadow), +1 badge, +1 when frozen. The preview HUD says 27: it adds the ground and
   two particle layers. A ball is 2 to 4 calls (body, shadow, halo, ribbon).
@@ -82,6 +134,12 @@ of the forearm). Measured on the solved bones, not on the mesh:
 `modes=`, `badge=1`, `dim=1`, `glb=0`, `clips=0` (pose GLB bones instead of playing clips), `pause=<s>`, `cam=game`, `zoom=`.
 
 ## Known gaps
+
+- **Landing circle under the receiver:** `main.js` shows the circle until the ball lands, so the receiver ends up standing on it.
+  It should pass `{ covered: true }` once a teammate is within about 0.5 m of the spot.
+- **Ball streaks:** `main.js` adds `fx.trail(…, 'fire')` particles for charge 3 and `'clean'` gold sparks for 4. It also bursts
+  gold (`0xffd23f`) at a charge-3 contact. Those are the loud orange and yellow streaks. `setCharge` alone is restrained;
+  dropping those two lines would match it.
 
 - Wisp and Milo have no GLB yet. Their procedural figures are clean but toy-like next to the generated models.
 - `T.front.dive` is 0.5, shorter than a stretched body, so a diver slides back about 0.5 m while reaching.

@@ -1,11 +1,11 @@
-// Two phones, one match. The host's phone runs match.js; the guest's phone sends taps and swipes and draws what it gets.
+// Two phones, one match. The host's phone runs match.js; the guest's phone sends releases and taps and draws what it gets.
 // Three parts: a room (finding each other and staying together), the host's feed, and the guest's remote match.
 // Interface: docs/module-contract.md "Two players". Behaviour and numbers: docs/game-notes.md "Live".
 // Everything that arrives is checked for type and range here, and nothing from it ever becomes HTML or a name to look up.
-import { ROSTER } from './match.js';
+import { ROSTER, resolveAim } from './match.js';
 import { createRelay, isSecret, newSecret, randomText, relayPossible } from './relay.js';
 
-const VERSION = 2;                       // raise it when messages change: an old page is then told to reload
+const VERSION = 3;                       // raise it when messages change: an old page is then told to reload
 const ID = 'spike-squad-live-';          // the broker is shared with the whole world
 const LETTERS = 'BCDFGHJKMNPRTVWXZ';    // no vowels (no words), nothing that looks like something else
 const N = {
@@ -266,10 +266,11 @@ function createRoom(role, code, { token = randomText(16), key = token, secret, r
 }
 
 // ================================================================ what travels
-const PHASES = ['menu', 'serve', 'rally', 'point', 'end'], ASKS = ['serve', 'receive', 'play', 'block', 'save'], QUEUED = ['pass', 'attack'];
-const MODES = ['idle', 'ready', 'run', 'frozen', 'cheer', 'sad', 'serveHold', 'dig', 'set', 'spike', 'serve', 'block', 'dive'];
+const PHASES = ['menu', 'serve', 'rally', 'point', 'end'], ASKS = ['serve', 'aim', 'block', 'save'], SLOTS = ['left', 'mid', 'right'];
+const MODES = ['idle', 'ready', 'run', 'frozen', 'cheer', 'sad', 'serveHold', 'dig', 'set', 'spike', 'serve', 'block', 'dive', 'call', 'miss'];
 const STYLES = ['plain', 'fire', 'ice', 'twin', 'heavy', 'ghost', 'clean', 'steam', 'meteor', 'phantom'];
-const STATUS = ['idle', 'serve', 'go', 'far', 'onit', 'next', 'frozen', 'block'];
+const STATUS = ['idle', 'onit', 'next', 'serve', 'frozen', 'block'];
+const COMBO_IDS = ['steam', 'meteor', 'phantom'];
 const KINDS = ROSTER.map((r) => r.id), HALF = KINDS.length;
 const COMBOS = { steam: 'Steam Blast', meteor: 'Meteor', phantom: 'Phantom Twins' };
 // characters travel as 0..11: the host's six, then the guest's six
@@ -277,6 +278,7 @@ const hostId = (i) => (i < HALF ? 'p-' : 'r-') + KINDS[i % HALF];
 const guestId = (i) => (i < HALF ? 'r-' : 'p-') + KINDS[i % HALF];
 const indexOfHostId = (id) => (id ? KINDS.indexOf(id.slice(2)) + (id[0] === 'p' ? 0 : HALF) : -1);
 const cm = (v) => Math.round(v * 100);
+const known = (names, v) => Math.max(0, names.indexOf(v));   // an unknown name travels as the first one, never as junk
 
 const bad = () => { throw new Error('bad message'); };
 const num = (v, lo, hi) => (typeof v === 'number' && v >= lo && v <= hi ? v : bad());
@@ -300,8 +302,9 @@ export function createHostFeed(room, getMatch) {
       if (s <= ack) return;
       ack = s; urgent = true;
       if (!open) return;                                       // paused or counting down
-      if (m.a === 'tap') getMatch().tapAs('rival', 'r-' + pick(KINDS, m.c), { at });
-      else if (m.a === 'swipe') getMatch().swipeAs('rival', { x: -num(m.x, -1.01, 1.01), z: -num(m.z, -1.01, 1.01) }, { at });
+      // the guest's v is in its own view, which is exactly the view releaseAs('rival') takes: nothing to turn
+      if (m.a === 'tap') getMatch().tapAs('rival', m.c === -1 ? null : 'r-' + pick(KINDS, m.c), { at });
+      else if (m.a === 'release') getMatch().releaseAs('rival', { x: num(m.x, -40, 40), z: num(m.z, -40, 40) }, { at });
     } catch { /* not from our game */ }
   });
 
@@ -310,11 +313,16 @@ export function createHostFeed(room, getMatch) {
     return {
       k: 's', n: no, w: Math.round(t), t: Math.round(s.time * 1000), f: PHASES.indexOf(s.phase), sc: [s.score.player, s.score.rival],
       sv: s.serving === 'player' ? 0 : 1, ts: cm(s.timeScale ?? 1), h: Math.round(hold * 1000), i: ack, a: v.ask ? ASKS.indexOf(v.ask) : -1,
-      c: s.chars.map((c) => [cm(c.x), cm(c.y), cm(c.z), cm(Math.atan2(Math.sin(c.yaw), Math.cos(c.yaw))), MODES.indexOf(c.mode), c.modeSeq, Math.round(c.modeDur * 1000), STATUS.indexOf(v.status[c.id])]),
-      b: s.balls.slice(0, 3).map((q) => [+String(q.id).replace(/\D/g, '') || 0, cm(q.x), cm(q.y), cm(q.z), cm(q.vx), cm(q.vy), cm(q.vz), STYLES.indexOf(q.style), q.visible ? 1 : 0,
-        ...(q.landing ? [cm(q.landing.x), cm(q.landing.z), cm(q.landing.u)] : [])]),
-      p: p ? [indexOfHostId(p.charId), p.touch, Math.round(p.contactIn * 1000), indexOfHostId(p.suggestId), p.queued ? QUEUED.indexOf(p.queued) : -1, indexOfHostId(p.targetId)] : 0,
-      r: b ? [b.kind === 'serve' ? 0 : 1, indexOfHostId(b.charId), cm(b.marker * 10), cm(b.white[0] * 10), cm(b.white[1] * 10), cm(b.green[0] * 10), cm(b.green[1] * 10), b.stopped ? 1 : 0] : 0,
+      c: s.chars.map((c) => [cm(c.x), cm(c.y), cm(c.z), cm(Math.atan2(Math.sin(c.yaw), Math.cos(c.yaw))), known(MODES, c.mode), c.modeSeq, Math.round(c.modeDur * 1000), known(STATUS, v.status[c.id])]),
+      b: s.balls.slice(0, 3).map((q) => [+String(q.id).replace(/\D/g, '') || 0, cm(q.x), cm(q.y), cm(q.z), cm(q.vx), cm(q.vy), cm(q.vz), known(STYLES, q.style), q.visible ? 1 : 0, q.charge | 0,
+        q.pass ? [indexOfHostId(q.pass.toId), cm(q.pass.x), cm(q.pass.y), cm(q.pass.z)] : 0,
+        q.landing ? [cm(q.landing.x), cm(q.landing.z), cm(q.landing.u), q.landing.out ? 1 : 0] : 0]),
+      // the guest's own play in full; the host's only as far as the rules show it to the other side
+      p: p ? [indexOfHostId(p.charId), p.touch, p.charge | 0, cm(p.x), cm(p.z), p.contactIn == null ? -1 : Math.round(p.contactIn * 1000), p.window == null ? -1 : Math.round(p.window * 1000),
+        (p.choices || []).slice(0, 3).map((h) => [known(SLOTS, h.slot), indexOfHostId(h.charId), cm(h.x), cm(h.z), h.combo ? COMBO_IDS.indexOf(h.combo) : -1]),
+        !p.queued ? 0 : p.queued.kind === 'pass' ? [0, indexOfHostId(p.queued.targetId)] : [1, cm(p.queued.spot.x), cm(p.queued.spot.z)],
+        p.perfect ? 1 : 0, (p.open || []).slice(0, 2).map((o) => [cm(o.x), cm(o.z)])] : 0,
+      r: b ? [0, indexOfHostId(b.charId), cm(b.marker * 10), cm(b.white[0] * 10), cm(b.white[1] * 10), cm(b.green[0] * 10), cm(b.green[1] * 10), b.stopped ? 1 : 0] : 0,
       v: v.save ? Math.round(v.save.left * 1000) : -1,
     };
   }
@@ -346,8 +354,11 @@ const spot3 = (e) => ({ ...spot(e), y: num(e.y, -5, 40) });
 const EVENTS = {
   matchStart: () => ({}),
   serveReady: (e) => ({ team: swapTeam(e.team), charId: swapId(e.charId) }),
-  contact: (e) => ({ team: swapTeam(e.team), charId: swapId(e.charId), kind: oneOf(e.kind, ['serve', 'dig', 'set', 'attack', 'block', 'dive']), ...spot3(e),
-    power: oneOf(e.power ?? null, ['green', 'white', 'red', null]), timing: oneOf(e.timing ?? null, ['perfect', 'early', 'late', null]), style: oneOf(e.style, STYLES), touch: int(e.touch, 0, 3) }),
+  contact: (e) => ({ team: swapTeam(e.team), charId: swapId(e.charId), kind: oneOf(e.kind, ['serve', 'pass', 'spike', 'block', 'dive']), ...spot3(e),
+    power: oneOf(e.power ?? null, ['green', 'white', 'red', null]), touch: int(e.touch ?? 0, 0, 3), charge: int(e.charge ?? 0, 0, 4) }),
+  drop: (e) => ({ team: swapTeam(e.team), charId: swapId(e.charId), touch: int(e.touch ?? 0, 0, 3) }),
+  perfectSet: (e) => ({ team: swapTeam(e.team), charIds: list(e.charIds, 1, 3).map(swapId) }),
+  receive: (e) => ({ team: swapTeam(e.team), charId: swapId(e.charId) }),
   power: (e) => ({ kindId: oneOf(e.kindId, KINDS), team: swapTeam(e.team), style: oneOf(e.style, STYLES) }),
   combo: (e) => { const id = oneOf(e.id, Object.keys(COMBOS)); return { id, name: COMBOS[id], team: swapTeam(e.team), charIds: list(e.charIds, 2).map(swapId) }; },
   quake: (e) => ({ ...spot(e), radius: num(e.radius, 0, 10), team: swapTeam(e.team) }),
@@ -356,10 +367,11 @@ const EVENTS = {
   land: (e) => ({ ...spot(e), team: swapTeam(e.team) }),
   saveStart: (e) => ({ team: e.team === undefined ? 'rival' : swapTeam(e.team) }),
   rotate: (e) => ({ team: swapTeam(e.team) }),
-  point: (e) => ({ team: swapTeam(e.team), reason: oneOf(e.reason, ['land', 'out', 'net', 'touches']) }),
+  point: (e) => ({ team: swapTeam(e.team), reason: oneOf(e.reason, ['land', 'out', 'net', 'touches', 'drop', 'block']) }),
   matchEnd: (e) => ({ winner: swapTeam(e.winner) }),
 };
 
+const who = (i) => guestId(int(i, 0, HALF * 2 - 1));
 function readSnapshot(m) {
   const half = (v) => -int(v, -4000, 4000) / 100, up = (v) => int(v, -500, 4000) / 100, part = (v) => int(v, 0, 1000) / 1000;
   return {
@@ -369,11 +381,18 @@ function readSnapshot(m) {
     ask: orNull(ASKS, m.a),
     chars: list(m.c, HALF * 2).map((c) => (list(c, 8), { x: half(c[0]), y: up(c[1]), z: half(c[2]), yaw: int(c[3], -400, 400) / 100 + Math.PI,
       mode: pick(MODES, c[4]), modeSeq: int(c[5], 0, 1e9), modeDur: num(c[6], 0, 20000) / 1000, status: pick(STATUS, c[7]) })),
-    balls: list(m.b, 0, 3).map((q) => (list(q, 9, 12), { id: int(q[0], 0, 1e9), x: half(q[1]), y: up(q[2]), z: half(q[3]), vx: -num(q[4], -9000, 9000) / 100, vy: num(q[5], -9000, 9000) / 100, vz: -num(q[6], -9000, 9000) / 100,
-      style: pick(STYLES, q[7]), visible: q[8] === 1, real: true, landing: q.length === 12 ? { x: half(q[9]), z: half(q[10]), u: int(q[11], 0, 100) / 100 } : null })),
-    play: m.p === 0 ? null : (([c, touch, left, sug, queued, target]) => ({ team: int(c, 0, HALF * 2 - 1) < HALF ? 'rival' : 'player', charId: guestId(c), touch: int(touch, 1, 3), contactIn: num(left, 0, 60000) / 1000,
-      suggestId: int(sug, -1, HALF * 2 - 1) < 0 ? null : guestId(sug), queued: orNull(QUEUED, queued), targetId: int(target, -1, HALF * 2 - 1) < 0 ? null : guestId(target) }))(list(m.p, 6)),
-    bar: m.r === 0 ? null : (([kind, c, marker, w0, w1, g0, g1, stopped]) => ({ kind: int(kind, 0, 1) ? 'attack' : 'serve', charId: guestId(int(c, 0, HALF * 2 - 1)), marker: part(marker),
+    balls: list(m.b, 0, 3).map((q) => (list(q, 12), { id: int(q[0], 0, 1e9), x: half(q[1]), y: up(q[2]), z: half(q[3]), vx: -num(q[4], -9000, 9000) / 100, vy: num(q[5], -9000, 9000) / 100, vz: -num(q[6], -9000, 9000) / 100,
+      style: pick(STYLES, q[7]), visible: q[8] === 1, real: true, charge: int(q[9], 0, 4),
+      pass: q[10] === 0 ? null : (([to, x, y, z]) => ({ toId: who(to), x: half(x), y: up(y), z: half(z) }))(list(q[10], 4)),
+      landing: q[11] === 0 ? null : (([x, z, u, out]) => ({ x: half(x), z: half(z), u: int(u, 0, 100) / 100, out: out === 1 }))(list(q[11], 4)) })),
+    play: m.p === 0 ? null : (([c, touch, charge, x, z, left, win, choices, queued, perfect, open]) => ({
+      team: int(c, 0, HALF * 2 - 1) < HALF ? 'rival' : 'player', charId: guestId(c), touch: int(touch, 0, 3), charge: int(charge, 0, 4), x: half(x), z: half(z),
+      contactIn: int(left, -1, 60000) < 0 ? null : left / 1000, window: int(win, -1, 60000) < 0 ? null : win / 1000,
+      choices: list(choices, 0, 3).map((h) => (list(h, 5), { slot: pick(SLOTS, h[0]), charId: who(h[1]), x: half(h[2]), z: half(h[3]), combo: orNull(COMBO_IDS, h[4]) })),
+      queued: queued === 0 ? null : list(queued, 2, 3)[0] === 0 ? { kind: 'pass', targetId: who(queued[1]) } : (list(queued, 3), { kind: 'spike', spot: { x: half(queued[1]), z: half(queued[2]) } }),
+      perfect: perfect === 1, open: list(open, 0, 2).map((o) => (list(o, 2), { x: half(o[0]), z: half(o[1]) })),
+    }))(list(m.p, 11)),
+    bar: m.r === 0 ? null : (([kind, c, marker, w0, w1, g0, g1, stopped]) => ({ kind: (int(kind, 0, 0), 'serve'), charId: guestId(int(c, 0, HALF * 2 - 1)), marker: part(marker),
       white: [part(w0), part(w1)], green: [part(g0), part(g1)], stopped: stopped === 1 }))(list(m.r, 8)),
     save: m.v === -1 ? null : { left: num(m.v, 0, 5000) / 1000 },
   };
@@ -430,7 +449,7 @@ export function createRemoteMatch(room, first) {
       const o = p && p.chars[i], vx = o ? (c.x - o.x) / h : 0, vz = o ? (c.z - o.z) / h : 0, v = Math.hypot(vx, vz), s = Math.min(t, 0.2);
       return v > 0.3 && v < 9 && c.mode === 'run' ? { ...c, x: c.x + vx * s, z: c.z + vz * s } : c;
     });
-    const flight = a.play ? Math.min(t, a.play.contactIn) : t;                  // the next touch is news: the ball waits for it in the hands
+    const flight = a.play && a.play.contactIn != null ? Math.min(t, a.play.contactIn) : t;                  // the next touch is news: the ball waits for it in the hands
     const balls = a.phase !== 'rally' ? a.balls : a.balls.map((q) => {
       const o = p && p.balls.find((x) => x.id === q.id), g = o && Math.abs(o.vx - q.vx) + Math.abs(o.vz - q.vz) < 0.3 ? Math.max(-14, Math.min(-3, (q.vy - o.vy) / h)) : -8;
       return { ...q, x: q.x + q.vx * flight, y: Math.max(0.28, q.y + q.vy * flight + g * flight * flight / 2), z: q.z + q.vz * flight, vy: q.vy + g * flight,
@@ -440,9 +459,9 @@ export function createRemoteMatch(room, first) {
     const o = p && p.bar;
     if (bar && !bar.stopped && o && o.charId === bar.charId && o.kind === bar.kind) {
       const m = bar.marker + (bar.marker - o.marker) / h * t;
-      bar = { ...bar, marker: bar.kind === 'attack' ? Math.max(0, Math.min(1, m)) : m > 1 ? 2 - m : Math.abs(m) };
+      bar = { ...bar, marker: m > 1 ? 2 - m : Math.abs(m) };   // the serve marker goes back and forth
     }
-    return { ...a, t: a.t + t, chars, balls, bar, play: a.play && { ...a.play, contactIn: Math.max(0, a.play.contactIn - t) } };
+    return { ...a, t: a.t + t, chars, balls, bar, play: a.play && { ...a.play, contactIn: a.play.contactIn == null ? null : Math.max(0, a.play.contactIn - t) } };
   }
 
   function show(a, b, k, dt) {
@@ -511,31 +530,38 @@ export function createRemoteMatch(room, first) {
       return out;
     },
     // The same answers match.js would give, judged from what this phone shows, so a touch is felt at once.
-    tap(charId) {
-      const c = byId.get(charId), s = state;
-      if (!c || c.team !== 'player' || !shown || hold > 0) return 'idle';
-      const data = { c: KINDS.indexOf(c.kind) };
-      if (s.ask === 'receive') {
-        if (c.status === 'go') { input('tap', data, () => { if (s.ask === 'receive') { for (const q of s.chars) if (q.team === 'player') q.status = q === c ? 'onit' : 'idle'; s.ask = null; } }); return 'receive'; }
-        input('tap', data); return c.status === 'frozen' ? 'frozen' : 'far';
+    // The line itself is drawn here with resolveAim, so it never waits for the network.
+    release(v) {
+      const s = state, p = s.play;
+      if (!shown || hold > 0 || !p || !v) return 'idle';
+      const data = { x: Math.round(v.x * 1000) / 1000, z: Math.round(v.z * 1000) / 1000 };
+      if (s.ask === 'serve') {
+        const r = resolveAim(p, v); if (!r || r.kind !== 'serve') return 'idle';
+        const id = s.bar && s.bar.charId, at = s.bar ? s.bar.marker : null;
+        input('release', data, () => { if (s.ask === 'serve') s.ask = null; if (s.bar && s.bar.charId === id) { s.bar.stopped = true; s.bar.marker = at; } });
+        return 'serve';
       }
-      if (s.ask === 'play' && s.play && s.play.charId !== charId && s.play.touch < 3) {
-        if (c.status === 'frozen') return 'frozen';
-        const who = s.play.charId;
-        input('tap', data, () => { if (s.play && s.play.charId === who) { s.play.queued = 'pass'; s.play.targetId = charId; for (const q of s.chars) if (q.team === 'player' && (q.status === 'next' || q === c)) q.status = q === c ? 'next' : 'idle'; } });
-        return 'pass';
-      }
-      if (s.ask === 'block' && c.status === 'block') { input('tap', data, () => { if (c.status === 'block') c.status = 'idle'; }); return 'block'; }
-      return c.status === 'frozen' ? 'frozen' : 'idle';
+      if (s.ask !== 'aim' || p.team !== 'player') return 'idle';
+      const r = resolveAim(p, v, p.queued && p.queued.kind === 'pass' ? p.queued.targetId : null);
+      if (!r || r.kind === 'serve') return 'idle';
+      const who = p.charId, q = r.kind === 'pass' ? { kind: 'pass', targetId: r.targetId } : { kind: 'spike', spot: { ...r.spot } };
+      input('release', data, () => { if (s.play && s.play.charId === who) s.play.queued = q; });
+      return r.kind;
     },
-    swipe({ x, z }) {
-      const s = state, data = { x: Math.round(x * 1000) / 1000, z: Math.round(z * 1000) / 1000 };
+    tap(charId = null) {
+      const s = state, p = s.play;
       if (!shown || hold > 0) return 'idle';
-      const stopBar = (id) => { const at = s.bar && s.bar.charId === id ? s.bar.marker : null; return () => { if (s.bar && s.bar.charId === id) { s.bar.stopped = true; if (at !== null) s.bar.marker = at; } }; };
-      if (s.ask === 'serve' && s.bar) { const stop = stopBar(s.bar.charId); input('swipe', data, () => { if (s.ask === 'serve') { stop(); s.ask = null; } }); return 'serve'; }
-      if (s.ask === 'save') { input('swipe', data, () => { s.save = null; if (s.ask === 'save') s.ask = null; }); return 'save'; }
-      if (s.ask === 'play' && s.play) { const who = s.play.charId, stop = stopBar(who); input('swipe', data, () => { if (s.play && s.play.charId === who) { s.play.queued = 'attack'; s.play.targetId = null; stop(); } }); return 'attack'; }
-      return 'idle';
+      if (charId === null) {
+        if (s.ask !== 'block' && s.ask !== 'save') return 'idle';
+        const was = s.ask;
+        input('tap', { c: -1 }, () => { if (was === 'save') { s.save = null; if (s.ask === 'save') s.ask = null; } });
+        return was;
+      }
+      const c = byId.get(charId);
+      if (!c || c.team !== 'player' || s.ask !== 'aim' || !p || !(p.choices || []).some((h) => h.charId === charId)) return 'idle';
+      const who = p.charId;
+      input('tap', { c: KINDS.indexOf(c.kind) }, () => { if (s.play && s.play.charId === who) s.play.queued = { kind: 'pass', targetId: charId }; });
+      return 'pass';
     },
   };
 }

@@ -1,23 +1,23 @@
-// Everything on screen that is not 3D. Reads match.state, never changes it.
+// Everything on screen that is not 3D: score, the serve bar, one short hint, words and toasts, and the menus.
+// Reads match.state, never changes it. The game itself is told on the court (line, light, ball), not here.
 const $ = (id) => document.getElementById(id);
 const hex = (n) => '#' + n.toString(16).padStart(6, '0');
 const LEARNED_AFTER = 3;                        // times the player must do a thing before its hint goes away
-const KEY = 'spikesquad.learned';
-const LABEL = { serve: 'SERVE', go: 'GO', far: 'FAR', onit: 'ON IT', next: 'PASS', frozen: 'ICED', block: 'BLOCK', best: 'BEST' };
+const KEY = 'spikesquad.learned2';
 const REASON = {                                // why the point ended: [you won it, rival won it]
-  land: ['It landed on their side', 'It landed on your side'], out: ['They hit it out', 'You hit it out'],
-  net: ['They hit the net', 'You hit the net'], touches: ['They used too many touches', 'Too many touches'],
+  land: ['Nobody reached it', 'Nobody reached it'], out: ['Their ball went out', 'Your ball went out'],
+  net: ['Their ball hit the net', 'Your ball hit the net'], touches: ['They used too many touches', 'Too many touches'],
+  drop: ['They let it drop', 'Nobody played it'], block: ['Blocked!', 'They blocked it'],
 };
 
 export const zoneOf = (bar) => { const m = bar.marker, inside = (r) => m >= r[0] && m <= r[1]; return inside(bar.green) ? 'green' : inside(bar.white) ? 'white' : 'red'; };
-export const timingOf = (bar) => (zoneOf(bar) === 'green' ? 'perfect' : bar.marker < bar.green[0] ? 'early' : 'late');
 
 export function createHud({ kinds, portrait, hints = true }) {
   const kindOf = (id) => kinds.find((k) => k.id === id);
-  const el = Object.fromEntries(['hud', 'topbar', 'sYou', 'sRiv', 'touches', 'toast', 'bar', 'words', 'hint', 'tray', 'saveFx', 'saveLeft', 'start', 'end', 'mute',
+  const el = Object.fromEntries(['hud', 'topbar', 'sYou', 'sRiv', 'toast', 'bar', 'words', 'hint', 'saveFx', 'start', 'end', 'mute',
     'roster', 'endTitle', 'endYou', 'endRiv', 'facts', 'loading', 'again', 'endNote', 'leave', 'rivalName',
     'backup', 'how', 'roomHow', 'room', 'roomTitle', 'roomLead', 'roomCode', 'share', 'join', 'roomNote', 'codeForm', 'codeIn', 'count', 'pause', 'pauseTitle', 'pauseText', 'pauseBot'].map((id) => [id, $(id)]));
-  const [barW, barG, barM] = el.bar.children, pips = [...el.touches.children];
+  const [barW, barG, barM, barClock] = el.bar.children;
   let learned = {};
   try { learned = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { /* storage blocked */ }
 
@@ -26,17 +26,10 @@ export function createHud({ kinds, portrait, hints = true }) {
   const changed = (key, v) => (last.get(key) === v ? false : (last.set(key, v), true));
   const replay = (node, cls) => { node.classList.remove(cls); void node.offsetWidth; node.classList.add(cls); };
 
-  const cards = new Map();
-  function build(chars) {
-    el.tray.textContent = ''; el.roster.textContent = '';
+  function build(chars) {                         // the start screen's line-up
+    el.roster.textContent = '';
     for (const c of chars) {
       const k = kindOf(c.kind);
-      const card = document.createElement('button');
-      card.className = 'card'; card.dataset.char = c.id; card.style.setProperty('--accent', hex(k.accent));
-      card.innerHTML = '<img alt=""><span class="name"></span><span class="state"></span>';
-      card.children[0].src = portrait(k.id); card.children[1].textContent = k.name;
-      card.setAttribute('aria-label', k.name);
-      el.tray.append(card); cards.set(c.id, card);
       const li = document.createElement('li');
       li.style.setProperty('--accent', hex(k.accent));
       li.innerHTML = '<div class="pic"><img alt=""></div><b></b><span></span>';
@@ -64,63 +57,45 @@ export function createHud({ kinds, portrait, hints = true }) {
     replay(w, 'show'); w.style.opacity = 1;
   }
 
-  // ---- one line that says what to do now
+  // ---- one line, at most eight words, that says what to do now. It never stops the game.
   const known = (k) => (learned[k] || 0) >= LEARNED_AFTER;
   function hintFor(s) {
     if (!hints) return '';
-    if (s.ask === 'serve' && !known('serve')) return '<b>Swipe up</b> to serve, best on green';
-    if (s.ask === 'receive' && !known('receive')) return '<b>Tap</b> who should get the ball';
-    if (s.ask === 'block' && !known('block')) return '<b>Tap</b> a front player to block';
-    if (s.ask === 'play' && s.play && !s.play.queued) {
-      if (s.play.touch < 3 && !known('pass')) return known('attack') ? '<b>Tap</b> a teammate to pass' : '<b>Tap</b> a teammate to pass, or <b>swipe</b> to attack';
-      if (!known('attack')) return '<b>Swipe up</b> to attack, best on green';
+    if (s.ask === 'serve' && !known('serve')) return '<b>Drag</b>, then let go on green';
+    if (s.ask === 'aim' && s.play && !s.play.queued) {
+      if (s.play.touch < 3 && !known('pass')) return '<b>Drag</b> to a teammate, or over the net';
+      if (!known('spike')) return '<b>Drag</b> over the net!';
     }
+    if (s.ask === 'block' && !known('block')) return '<b>Tap</b> to block!';
     return '';
   }
 
   // ---- every frame. place(charId) gives { x, y, h }: feet on screen and height in pixels
   let barSide = 1;
-  function update(s, place) {
-    for (const c of s.chars) {
-      const card = cards.get(c.id);
-      if (!card) continue;
-      const best = s.ask === 'play' && s.play && !s.play.queued && s.play.touch < 3 && s.play.suggestId === c.id && c.status !== 'frozen';
-      const st = best ? 'best' : s.ask === 'save' ? 'idle' : c.status;
-      if (changed(c.id, st)) { card.className = 'card ' + st; card.lastChild.textContent = LABEL[st] || ''; }
-    }
+  function update(s, place, { dragging = false, serveLeft = null } = {}) {
     if (changed('serving', s.serving)) for (const t of ['you', 'riv']) el.topbar.querySelector('.' + t).classList.toggle('serving', (s.serving === 'player') === (t === 'you'));
-
-    const p = s.play;
-    if (changed('touch', p ? p.team + p.touch : '')) {
-      el.touches.classList.toggle('riv', !!p && p.team === 'rival');
-      pips.forEach((li, i) => { li.className = !p || i + 1 > p.touch ? '' : i + 1 === p.touch ? 'now' : 'done'; });
-    }
-
-    const b = s.bar, mine = b && s.chars.some((c) => c.id === b.charId && c.team === 'player') && hints;
+    const b = s.bar && s.bar.kind === 'serve' ? s.bar : null, mine = b && s.chars.some((c) => c.id === b.charId && c.team === 'player') && hints;
     if (mine) {
       const at = place(b.charId);
-      if (changed('bar', b.charId + b.kind + b.green)) {
+      if (changed('bar', b.charId + b.green)) {
         barSide = at.x > innerWidth - 74 ? -1 : 1;
         for (const [n, r] of [[barW, b.white], [barG, b.green]]) { n.style.bottom = r[0] * 100 + '%'; n.style.height = (r[1] - r[0]) * 100 + '%'; n.classList.toggle('cap', r[1] > 0.97); }
       }
-      const y = Math.max(128, Math.min(innerHeight - trayH - 62, at.y - at.h * 0.5));
+      const y = Math.max(128, Math.min(innerHeight - bottomPad - 62, at.y - at.h * 0.5));
       el.bar.style.transform = `translate(${(at.x + barSide * (at.h * 0.3 + 26)).toFixed(1)}px, ${y.toFixed(1)}px)`;
       barM.style.transform = `translateY(${(-104 * b.marker).toFixed(1)}px)`;
-      const green = b.stopped && zoneOf(b) === 'green';
-      const cls = 'bar on' + (p && p.queued === 'pass' ? ' pass' : '') + (green ? ' perfect' : '');
+      // the serve must come within 8 s: the thin strip beside the bar runs down, and the bar shakes in the last 3 s
+      barClock.style.transform = `scaleY(${b.stopped || serveLeft == null ? 1 : Math.max(0, serveLeft.part).toFixed(3)})`;
+      const cls = 'bar on' + (b.stopped && zoneOf(b) === 'green' ? ' perfect' : '') + (!b.stopped && serveLeft && serveLeft.secs < 3 ? ' hurry' : '');
       if (changed('barCls', cls)) el.bar.className = cls;
     } else { if (changed('barCls', 'bar')) el.bar.className = 'bar'; last.delete('bar'); }
 
-    const h = hintFor(s);
-    if (changed('hint', h)) {
-      if (h) { el.hint.innerHTML = h; el.hint.classList.toggle('left', s.ask === 'serve'); }
-      el.hint.classList.toggle('on', !!h);
-    }
-    const save = !!s.save && hints;
+    const h = dragging ? '' : hintFor(s);
+    if (changed('hint', h)) { if (h) el.hint.innerHTML = h; el.hint.classList.toggle('on', !!h); }
+    const save = s.ask === 'save' && hints;
     if (changed('save', save)) el.saveFx.classList.toggle('on', save);
-    if (save) { saveMax = Math.max(saveMax, s.save.left); el.saveLeft.style.transform = `scaleX(${Math.max(0, s.save.left / saveMax)})`; } else saveMax = 0.01;
   }
-  let trayH = 100, saveMax = 0.01, rival = 'Rival';
+  let bottomPad = 20, rival = 'Rival';
 
   return {
     el, build, update, word,
@@ -129,9 +104,8 @@ export function createHud({ kinds, portrait, hints = true }) {
     // space the court must leave free, measured from the real layout
     pads() {
       const top = el.topbar.getBoundingClientRect().bottom;
-      trayH = innerHeight - el.tray.getBoundingClientRect().top;
-      document.documentElement.style.setProperty('--tray-h', trayH + 'px');
-      return { top: Math.round(top), bottom: Math.round(trayH) };
+      bottomPad = 20 + ($('safe')?.getBoundingClientRect().height || 0);   // the phone's own bottom edge
+      return { top: Math.round(top), bottom: Math.round(bottomPad) };
     },
     score(s, team) {
       el.sYou.textContent = s.player; el.sRiv.textContent = s.rival;
@@ -142,7 +116,6 @@ export function createHud({ kinds, portrait, hints = true }) {
       learned[what] = (learned[what] || 0) + 1;
       try { localStorage.setItem(KEY, JSON.stringify(learned)); } catch { /* storage blocked */ }
     },
-    card(id, cls) { const c = cards.get(id); if (c) { c.classList.remove('hit', 'nope'); replay(c, cls); } },
     power(kindId) { const k = kindOf(kindId); if (k) toast('power', k.power, { accent: k.accent }); },
     combo(name, ids) { toast('combo', name, { imgs: ids, accent: 0xffffff }); },
     point(team, reason) { const won = team === 'player'; toast('point' + (won ? '' : ' riv'), won ? 'Point!' : `${rival} scores`, { small: (REASON[reason] || ['', ''])[won ? 0 : 1] }); },
@@ -150,7 +123,7 @@ export function createHud({ kinds, portrait, hints = true }) {
     portraitsChanged(kindId, chars) {
       const i = chars.findIndex((c) => c.kind === kindId);
       if (i < 0) return;
-      for (const img of [cards.get(chars[i].id).querySelector('img'), el.roster.children[i].querySelector('img')]) img.src = portrait(kindId);
+      el.roster.children[i].querySelector('img').src = portrait(kindId);
     },
     showStart(v) { el.start.hidden = !v; },
     setRival(name) { rival = name; el.rivalName.textContent = name; },
@@ -165,7 +138,7 @@ export function createHud({ kinds, portrait, hints = true }) {
       el.roomCode.textContent = '';
       for (const ch of code) { const s = document.createElement('span'); s.textContent = ch; el.roomCode.append(s); }
       if (!host && !el.roomHow.firstChild) { const how = el.how.cloneNode(true); how.removeAttribute('id'); el.roomHow.append(how); }
-      el.roomHow.hidden = host || joining;          // an invited friend skips the tutorial, so the three rules are here
+      el.roomHow.hidden = host || joining;          // an invited friend sees the three rules before joining
       el.share.hidden = el.codeForm.hidden = !host;
       el.join.hidden = host || (joining && !stuck); el.join.textContent = stuck ? 'Try again' : 'Join match';
     },

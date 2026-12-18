@@ -14,7 +14,7 @@ const THREE = await import('../../vendor/three.module.js');
 const { GLTFLoader } = await import('../../vendor/jsm/loaders/GLTFLoader.js');
 
 const WANT = { idle: [1.4, 1.8], run: [0.4, 0.6], hit: [0.39, 0.42], cheer: [0.9, 1.1], sad: [1.8, 2.2],
-  ready: [1.1, 1.3], serveHold: [1.5, 1.7], dig: [0.6, 0.7], set: [0.6, 0.7], spike: [0.9, 1.1], serve: [0.9, 1.1], block: [0.9, 1.1], dive: [0.9, 1.1] };
+  ready: [1.1, 1.3], serveHold: [1.5, 1.7], dig: [0.6, 0.7], set: [0.6, 0.7], spike: [0.9, 1.1], serve: [0.9, 1.1], block: [0.9, 1.1], dive: [0.9, 1.1], call: [0.9, 1.1], miss: [0.9, 1.1] };
 const MAX_KB = 900, MAX_TRIS = 12400;
 let fail = 0;
 for (const file of process.argv.slice(2)) {

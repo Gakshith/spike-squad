@@ -23,7 +23,8 @@ Override the paths with `BLENDER=`, `RAW=` or `CHK=`. For a new id, run the same
    `uv run --python 3.12 --with gradio_client tools/rig/gen_mesh.py <id> [hunyuan|trellis]`
 3. `tools/rig/build.sh <id>`, then look at `<id>_rest.png`, `<id>_contact.png` and the `<id>_beats_*.png` sheets.
 
-The free allowance is per day and small: Hunyuan asks for 270 s of GPU, Trellis for 120 s. In practice that is one
+The free allowance is per day and small, and it is shared by everything on this machine's network address. On 2026-12-17
+both spaces refused with 0 s left before any mesh was made, so the reset is not a fixed time: Hunyuan asks for 270 s of GPU, Trellis for 120 s. In practice that is one
 Hunyuan mesh plus one Trellis mesh a day. Use Hunyuan when possible: it paints the back and gives finer faces.
 
 | script | what it does |
@@ -63,6 +64,8 @@ Hunyuan mesh plus one Trellis mesh a day. Use Hunyuan when possible: it paints t
 | `serveHold` | 1.6 s | yes | Upright, ball in front on the left hand, right hand on it. |
 | `block` | 1.0 s | no | Hands up, crouch, straight jump, arms over the net, hang, land. |
 | `dive` | 1.0 s | no | Lunge, flat flight, right hand slides under the ball, chest slide, back up to a crouch. |
+| `call` | 1.0 s | yes | "Give it to me": tall, on the toes, both arms up and pumping, head up. |
+| `miss` | 1.0 s | no | Late lunge to the right, platform reaching low (f9 to f14); the ball is gone, a beat of slumped shoulders (f19), back to ready. |
 
 **Contact** is at 40 % of every one-shot: frame 8 of `dig` and `set`, frame 12 of the other four.
 
@@ -137,12 +140,12 @@ between the legs, and add `back_fix=True` if the mesh comes from Trellis. `milo`
 
 | id | source | tris | file size | state |
 | --- | --- | --- | --- | --- |
-| ember | Hunyuan3D 2.1, 40k tris | 12,000 | 764 KB | done, 13 clips |
-| glace | Trellis, 8.65k tris | 8,652 | 615 KB | done, 13 clips |
-| boulder | Hunyuan3D 2.1, 40k tris | 12,000 | 748 KB | done, 13 clips |
-| mirage | Trellis, 7.8k tris | 7,812 | 624 KB | done, 13 clips |
-| wisp | front image only | – | – | no mesh: free GPU quota used up on 2026-12-15 |
-| milo | front image only | – | – | no mesh: free GPU quota used up on 2026-12-15 |
+| ember | Hunyuan3D 2.1, 40k tris | 12,000 | 786 KB | done, 15 clips |
+| glace | Trellis, 8.65k tris | 8,652 | 638 KB | done, 15 clips |
+| boulder | Hunyuan3D 2.1, 40k tris | 12,000 | 770 KB | done, 15 clips |
+| mirage | Trellis, 7.8k tris | 7,812 | 646 KB | done, 15 clips |
+| wisp | front image only | – | – | no mesh: the free GPU spaces refused on 2026-12-15 and twice on 2026-12-17 |
+| milo | front image only | – | – | no mesh: Hunyuan refused on 2026-12-17 ("runs limit") |
 
 All files have 22 bones and a 1024 px texture. Limits checked by `verify_three.mjs`: 900 KB and 12.4k triangles.
 
@@ -174,6 +177,7 @@ All files have 22 bones and a 1024 px texture. Limits checked by `verify_three.m
   light.
 
 **Boulder**
+- In `miss` the right hand dips about 3 cm into the floor at the lowest point.
 - A few jagged edges show on the left shoulder plate in `serveHold`, where plate and arm skin meet.
 - He sets and serves with bent arms and without a jump: at scale 1.14 he is taller than the contact needs.
 

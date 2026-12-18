@@ -1,9 +1,9 @@
-// Spike Squad shell: draws match.state, plays its events, sends it taps and swipes. No rules live here.
-// The modules it joins are described in docs/module-contract.md; how it behaves is in docs/game-notes.md.
+// Spike Squad shell: draws match.state, plays its events, and sends it releases and taps. No rules live here.
+// Controls v2 (docs/controls-v2.md): drag, see the line, let go. How it behaves: docs/game-notes.md.
 import * as THREE from '../vendor/three.module.js';
 import { createInput } from './input.js';
 import { createSound } from './sound.js';
-import { createHud, zoneOf, timingOf } from './hud.js';
+import { createHud, zoneOf } from './hud.js';
 
 // ---------------------------------------------------------------- URL flags
 const Q = new URLSearchParams(location.search);
@@ -23,11 +23,15 @@ window.addEventListener('unhandledrejection', (e) => dlog('ERROR ' + ((e.reason 
 // ---------------------------------------------------------------- feel (every number the shell adds)
 const FEEL = {
   step: 1 / 120,                                  // the match always moves in equal steps; drawing blends between two
-  stop: { green: 0.06, white: 0.025, block: 0.04 },   // hit-stop, seconds
-  shake: { green: 0.3, white: 0.12, red: 0.04, block: 0.22, quake: 0.45, bounce: 0.14, point: 0.2 },
-  buzz: { green: [22], block: [16], dive: [14, 30, 20], select: [8] },
-  tapReach: 62,                                   // px: how far from a character a tap still counts as theirs
-  spot: { player: 0xffe24a, rival: 0xffffff },    // landing place on your side (act on it) and on theirs
+  court: 0.45,                                    // the whole court length (18 m) is this part of the screen height for a drag
+  early: 0.1,                                     // s before contact: a finger still down sends its line then
+  stop: { spike: [0, 0.035, 0.05, 0.07, 0.085], block: 0.045, green: 0.05 },   // hit-stop by charge, seconds
+  shake: { spike: [0, 0.08, 0.16, 0.26, 0.34], green: 0.25, white: 0.1, red: 0.03, block: 0.22, quake: 0.45, bounce: 0.12, point: 0.2, drop: 0.12 },
+  buzz: { pass: [10], spike: [28], block: [18], dive: [14, 30, 20], lock: [5], drop: [8, 40, 8] },
+  dim: 0.6,                                       // the teammates not in the line while aiming
+  tapReach: 62,                                   // px: how far from a teammate a tap still counts as theirs
+  linger: 1.2,                                    // s the circle stays where a ball fell
+  covered: 0.8,                                   // m: a circle with a player this close fades away (receivers stand ~0.45 m in front of the spot)
   endPause: 2,                                    // auto mode: seconds on the end screen
   pixelRatio: 2, minPixelRatio: 1,
 };
@@ -75,15 +79,21 @@ const portrait = (id) => {
 const hud = createHud({ kinds: KINDS, portrait, hints: !AUTO });
 
 let match, matchNo = 0, stats;
-const localMatch = (more = {}) => matchMod.createMatch({ seed: Number(Q.get('seed')) || (Math.random() * 2 ** 31) | 0, firstTo: Number(Q.get('to')) || undefined, playerBot: AUTO ? Q.get('skill') || 'normal' : null, rivalBot: Q.get('rival') || 'normal', ...more });
+// A person's first match on this phone has no powers, so there is one new thing to learn at a time (`?powers=` overrides).
+const PLAYED = 'spikesquad.played';
+const firstMatch = () => { try { return !localStorage.getItem(PLAYED); } catch { return false; } };
+const powersFlag = Q.has('powers') ? flag('powers') : null;
+const localMatch = (more = {}) => matchMod.createMatch({ seed: Number(Q.get('seed')) || (Math.random() * 2 ** 31) | 0, firstTo: Number(Q.get('to')) || undefined, playerBot: AUTO ? Q.get('skill') || 'good' : null, rivalBot: Q.get('rival') || 'normal', powers: powersFlag ?? (AUTO || !firstMatch()), ...more });
 const newMatch = (made) => {
   match = made || localMatch();
   resetStats();
 };
 const resetStats = () => {
-  stats = { points: 0, perfect: 0, touches: 0, rally: 0, longest: 0, blocks: 0, saves: 0, reasons: {} };
+  stats = { points: 0, perfect: 0, touches: 0, rally: 0, longest: 0, blocks: 0, saves: 0, drops: 0, passes: 0, spikes: 0, cancels: 0, reasons: {} };
 };
 newMatch();
+const resolveAim = matchMod.resolveAim || (() => null);            // a match.js from before controls v2 cannot be aimed
+const AIM = matchMod.AIM || { dead: 0.6 };
 
 // ---------------------------------------------------------------- characters, balls
 const views = new Map();                          // char id -> { o, seq, prev, cur, ... }
@@ -92,14 +102,18 @@ for (const c of match.state.chars) {
   const o = createCharacter(c.kind, c.team);
   o.hitMesh.userData.charId = c.id;
   scene.add(o.group);
-  views.set(c.id, { o, seq: -1, mode: '', prev: { x: c.x, y: c.y, z: c.z, yaw: c.yaw }, cur: { x: c.x, y: c.y, z: c.z, yaw: c.yaw }, dim: 0, badge: false });
+  views.set(c.id, { o, seq: -1, mode: '', prev: { x: c.x, y: c.y, z: c.z, yaw: c.yaw }, cur: { x: c.x, y: c.y, z: c.z, yaw: c.yaw }, dim: 0, lit: false, aim: null, call: false });
   await loaded(0.4 + 0.3 * (++built / 12));
 }
 const balls = Array.from({ length: 3 }, () => {
   const b = createBall(), shadow = fx.createShadow(), landing = fx.createLanding();
   scene.add(b.group); b.group.visible = false; shadow.group.visible = false; landing.setVisible(false);
-  return { b, shadow, landing, id: null, style: '', alpha: 1, trail: 0, prev: new THREE.Vector3(), cur: new THREE.Vector3() };
+  return { b, shadow, landing, id: null, style: '', charge: -1, alpha: 1, trail: 0, prev: new THREE.Vector3(), cur: new THREE.Vector3() };
 });
+const fell = { circle: fx.createLanding(), left: 0 };   // the circle stays a moment where a ball fell
+fell.circle.setVisible(false);
+const aimMark = fx.createLanding();                 // the only aim mark: the small white circle where a spike will go
+aimMark.setVisible(false);
 const copyChar = (to, c) => { to.x = c.x; to.y = c.y; to.z = c.z; to.yaw = c.yaw; };
 
 function remember() {                             // the state before a step, to blend from
@@ -116,7 +130,7 @@ function observe() {                              // the state after it
   for (const slot of balls) if (slot.id !== null && !s.balls.some((b) => b.id === slot.id)) slot.id = null;
   for (const b of s.balls) {
     let slot = balls.find((q) => q.id === b.id);
-    if (!slot) { slot = balls.find((q) => q.id === null); if (!slot) continue; slot.id = b.id; slot.alpha = 1; slot.prev.set(b.x, b.y, b.z); }
+    if (!slot) { slot = balls.find((q) => q.id === null); if (!slot) continue; slot.id = b.id; slot.alpha = 1; slot.charge = -1; slot.prev.set(b.x, b.y, b.z); }
     slot.cur.set(b.x, b.y, b.z);
     if (slot.cur.distanceTo(slot.prev) > 1.2) slot.prev.copy(slot.cur);
   }
@@ -125,23 +139,29 @@ function observe() {                              // the state after it
 const tmp = new THREE.Vector3();
 const lerpAngle = (a, b, k) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k;
 function draw(k, dt, t) {
-  const s = match.state;
-  const suggest = s.ask === 'play' && s.play && !s.play.queued && s.play.touch < 3 && !AUTO ? s.play.suggestId : null;
+  const s = match.state, look = aimLook();
   for (const c of s.chars) {
     const v = views.get(c.id), { o, prev: p, cur: q } = v;
     o.group.position.set(p.x + (q.x - p.x) * k, p.y + (q.y - p.y) * k, p.z + (q.z - p.z) * k);
     o.group.rotation.y = lerpAngle(p.yaw, q.yaw, k);
-    if (v.seq !== c.modeSeq || v.mode !== c.mode) { o.setMode(c.mode, c.modeDur); v.seq = c.modeSeq; v.mode = c.mode; }
-    const dim = c.team === 'player' && c.status === 'far' && s.ask === 'receive' ? 0.55 : 0;
+    const call = look.callMode === c.id && c.mode !== 'frozen';
+    if (call !== v.call) { v.call = call; v.seq = -1; }                         // back to what the rules say when the call ends
+    if (call) { if (v.mode !== 'call') { o.setMode('call', 0); v.mode = 'call'; } }
+    else if (v.seq !== c.modeSeq || v.mode !== c.mode) { o.setMode(c.mode, c.modeDur); v.seq = c.modeSeq; v.mode = c.mode; }
+    const dim = look.dim && c.team === 'player' && c.id !== look.litId && c.id !== look.callId ? FEEL.dim : 0;
     if (dim !== v.dim) { o.setDim(dim); v.dim = dim; }
-    const badge = c.id === suggest;
-    if (badge !== v.badge) { o.setBadge(badge); v.badge = badge; }
+    const lit = c.id === look.litId || c.id === look.callId;
+    if (lit !== v.lit) { o.setLit?.(lit); v.lit = lit; }
+    const aim = c.id === look.litId ? look.aim : null;
+    if (aim || v.aim) { o.setAim?.(aim ? aim.yaw : null, aim ? aim.pull : 0); v.aim = aim; }
     o.update(dt, t);
   }
   for (const slot of balls) {
     const b = s.balls.find((q) => q.id === slot.id);
     if (!b) { slot.b.group.visible = false; slot.shadow.group.visible = false; slot.landing.setVisible(false); continue; }
     if (slot.style !== b.style) { slot.b.setStyle(b.style); slot.style = b.style; }
+    const charge = ballCharge(b, s);                                             // the touch count, shown on the ball
+    if (charge !== slot.charge) { slot.b.setCharge?.(charge); slot.charge = charge; }
     slot.alpha += ((b.visible ? 1 : 0) - slot.alpha) * Math.min(1, dt * 14);
     slot.b.group.visible = slot.alpha > 0.02;
     slot.b.setOpacity(slot.alpha > 0.98 ? 1 : slot.alpha);
@@ -152,10 +172,21 @@ function draw(k, dt, t) {
     slot.shadow.set(at.x, at.z, at.y);
     const showSpot = !!b.landing && b.visible;
     slot.landing.setVisible(showSpot);
-    if (showSpot) { slot.landing.group.position.set(b.landing.x, 0, b.landing.z); slot.landing.set(b.landing.u, b.landing.z > 0 ? FEEL.spot.player : FEEL.spot.rival); }
+    if (showSpot) { slot.landing.group.position.set(b.landing.x, 0, b.landing.z); slot.landing.set(b.landing.u, { out: !!b.landing.out, covered: covered(b.landing) }); }
     slot.trail += dt;
-    if (s.phase === 'rally' && b.visible && b.style !== 'plain' && slot.trail > 1 / 60) { fx.trail(at, b.style); slot.trail = 0; }
+    // the charge is told by ball.setCharge alone; only a power's own ball leaves a trail, and a light one
+    if (s.phase === 'rally' && b.visible && b.style !== 'plain' && slot.trail > 1 / 30) { fx.trail(at, b.style); slot.trail = 0; }
   }
+  if (fell.left > 0 && (fell.left -= dt) <= 0) fell.circle.setVisible(false);
+}
+// 0 plain, 1..3 the charge a spike from this touch would have, 4 a perfect set. A spike in the air keeps its own.
+// Never a circle under a character: a circle with somebody on it fades away (characters.js, 0.12 s).
+const covered = (spot) => match.state.chars.some((c) => Math.hypot(c.x - spot.x, c.z - spot.z) < FEEL.covered);
+function ballCharge(b, s) {
+  if (b.charge) return b.charge;
+  const p = s.play;
+  if (!p || s.phase !== 'rally') return 0;
+  return p.touch === 3 && p.perfect ? 4 : p.charge || p.touch || 0;
 }
 
 // ---------------------------------------------------------------- screen <-> court
@@ -165,77 +196,149 @@ function place(charId) {                          // feet on screen and height i
   const a = px(tmp.set(g.x, g.y, g.z)), x = a.x, y = a.y;
   return { x, y, h: y - px(tmp.set(g.x, g.y + 2, g.z)).y };
 }
-const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), floor = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
 const aimAt = (x, y) => ray.setFromCamera(ndc.set(x / innerWidth * 2 - 1, 1 - y / innerHeight * 2), camera);
-const groundAt = (x, y, out) => { aimAt(x, y); return ray.ray.intersectPlane(floor, out); };
 
-// The character a finger meant: the one under it, or the closest body on screen. Those who can act now win near ties.
-function charAt(x, y) {
-  const mine = match.state.chars.filter((c) => c.team === 'player');
+// A drag in metres, in the viewer's own view: right is +x, up the screen is +z (toward the net). Both phones feel the same.
+const metres = () => 18 / (FEEL.court * innerHeight);
+const toView = (dx, dy) => ({ x: dx * metres(), z: -dy * metres() });
+// Our side looks toward -z, so forward is -z and right is +x.
+const toReal = (from, v) => ({ x: from.x + v.x, z: from.z - v.z });
+const yawOf = (v) => Math.atan2(v.x, -v.z);
+
+// The teammate a finger meant: the one under it, or the closest body on screen, among those that can be passed to now.
+function charAt(x, y, ids) {
+  const mine = match.state.chars.filter((c) => c.team === 'player' && (!ids || ids.includes(c.id)));
   aimAt(x, y);
   const under = new Set(ray.intersectObjects(mine.map((c) => views.get(c.id).o.hitMesh), false).map((h) => h.object.userData.charId));
   let best = null, score = FEEL.tapReach;
   for (const c of mine) {
     const p = place(c.id);
-    const d = Math.hypot(x - p.x, y - Math.max(p.y - p.h, Math.min(p.y, y))) - (under.has(c.id) ? 14 : 0)
-      + (c.status === 'onit' || c.status === 'far' || c.status === 'frozen' ? 12 : 0) + (match.state.ask === 'block' && c.status !== 'block' ? 12 : 0);
+    const d = Math.hypot(x - p.x, y - Math.max(p.y - p.h, Math.min(p.y, y))) - (under.has(c.id) ? 14 : 0);
     if (d < score) { score = d; best = c.id; }
   }
   return best;
 }
-// The swipe as it lies on the court, seen from the hitter: the ball leaves along the line the finger drew.
-const g0 = new THREE.Vector3(), g1 = new THREE.Vector3();
-function courtDirection(dx, dy) {
-  const s = match.state, id = (s.play && s.play.team === 'player' && s.play.charId) || (s.bar && s.bar.charId);
-  const at = id ? place(id) : { x: innerWidth / 2, y: innerHeight * 0.6 };
-  const n = 24 / Math.hypot(dx, dy);
-  if (!groundAt(at.x, at.y, g0) || !groundAt(at.x + dx * n, at.y + dy * n, g1)) return { x: 0, z: -1 };
-  const x = g1.x - g0.x, z = g1.z - g0.z, l = Math.hypot(x, z) || 1;
-  return { x: x / l, z: z / l };
-}
 
-// ---------------------------------------------------------------- input
-const say = (charId, text, tone, shift = 0) => { const p = place(charId); hud.word(text, p.x + shift, Math.max(130, p.y - p.h - 18), tone); };
+// ---------------------------------------------------------------- aiming: drag, see the line, let go
+// drag = { key, v, res, target, sent } while a finger is down. key names the play it is for; when the play changes under
+// the finger (the ball was hit), the drag is spent and its lift does nothing.
+let drag = null, held = null;                     // held: what the line shows after a release, until the ball has gone there
 const playing = () => ['serve', 'rally'].includes(match.state.phase) && !AUTO && (!live || live.open);
-function onTap({ x, y, target }) {
-  if (!playing()) return;
-  const card = target instanceof Element && target.closest('.card');
-  tapChar(card ? card.dataset.char : charAt(x, y));
+const ours = () => { const s = match.state; return s.ask === 'aim' && s.play && s.play.team === 'player' ? s.play : null; };
+const keyOf = () => { const s = match.state, p = ours(); return s.ask === 'serve' && s.bar ? 'serve:' + s.bar.charId : p ? `${p.charId}:${p.touch}` : null; };
+function resolve(v, prev) {
+  const s = match.state, p = ours();
+  if (Math.hypot(v.x, v.z) < AIM.dead) return null;
+  if (s.ask === 'serve') { const d = s.play ? resolveAim(s.play, v) : null; return d && d.kind === 'serve' ? d : { kind: 'serve', dir: { x: v.x, z: -v.z } }; }
+  return p ? resolveAim(p, v, prev) : null;
 }
-function tapChar(id) {
-  if (!id || !coached((c) => c.allowTap(id), true)) return;
-  const r = match.tap(id);
-  coached((c) => c.acted('tap', r));
-  if (r === 'receive' || r === 'pass' || r === 'block') {
-    hud.learn(r); hud.card(id, 'hit'); sound.play('select'); sound.buzz(FEEL.buzz.select);
-  } else if (r === 'far' || r === 'frozen') { hud.card(id, 'nope'); sound.play('nope'); say(id, r === 'far' ? 'Too far' : 'Frozen', 'bad'); }
+// No line is ever drawn (docs/controls-v2.md). The aim is told by the players: the hitter lit, turning and winding up; for a pass the
+// chosen teammate lit and calling for it, the rest dimmed; for a spike one small white circle on the rival floor.
+function aimLook() {
+  const s = match.state, p = ours();
+  const look = { litId: p ? p.charId : null, callId: null, callMode: null, dim: false, aim: null, spot: null };
+  const r = drag && !drag.sent ? drag.res : null;
+  if (r && r.kind === 'pass') look.callId = look.callMode = r.targetId;      // after the release match.js sets 'call' itself
+  else if (r && r.kind === 'spike') look.spot = r.spot;
+  else if (held && held.until()) { if (held.kind === 'pass') look.callId = held.targetId; else look.spot = held.spot; }
+  else if (p && p.queued) { if (p.queued.kind === 'pass') look.callId = p.queued.targetId; else look.spot = p.queued.spot; }
+  else {                                                                  // a pass in the air: its teammate stays lit until it arrives
+    const b = s.balls.find((q) => q.pass && s.chars.some((c) => c.id === q.pass.toId && c.team === 'player'));
+    if (b && s.phase === 'rally') look.callId = b.pass.toId;
+  }
+  if (held && !held.until()) held = null;
+  look.dim = !!look.callId;
+  if (r && (p || s.ask === 'serve')) {
+    const v = drag.v, len = Math.hypot(v.x, v.z);
+    look.aim = { yaw: yawOf(v), pull: Math.min(1, len / 9) };
+    if (s.ask === 'serve' && s.bar) look.litId = s.bar.charId;
+  }
+  return look;
 }
-function onSwipe({ dx, dy }) {
-  if (!playing()) return;
-  const { bar, play } = match.state, again = (bar && bar.stopped) || (play && play.queued === 'attack');
-  const fresh = bar && { ...bar };                                                    // read before the swipe stops it
-  const dir = courtDirection(dx, dy);
-  if (!coached((c) => c.allowSwipe(dir), true)) return;
-  const r = match.swipe(dir);
-  coached((c) => c.acted('swipe', r));
-  aiming = r === 'attack' ? play.charId : null;
-  if (r === 'idle') return;
-  if (r === 'save') return;                                                           // the dive event speaks for it
-  hud.learn(r);
-  if (again) return;                                                                  // only the aim changed
-  const zone = fresh ? zoneOf(fresh) : 'red', timing = fresh ? timingOf(fresh) : 'early';   // no bar yet = far too early
-  say(fresh ? fresh.charId : play.charId, timing === 'perfect' ? 'Perfect' : timing === 'early' ? 'Early' : 'Late', zone === 'green' ? 'good' : zone === 'white' ? 'mid' : 'bad', -34 * hud.barSide);
-  sound.buzz(FEEL.buzz.select);
+// The serve must come within T.serve.auto s of the bar appearing, or it is a fault: the HUD shows the time running down.
+const SERVE_TIME = matchMod.T?.serve?.auto ?? 8;
+let serveFrom = null;
+function serveClock() {
+  const s = match.state;
+  if (s.ask !== 'serve' || !s.bar) { serveFrom = null; return null; }
+  serveFrom ??= s.time;
+  const secs = Math.max(0, SERVE_TIME - (s.time - serveFrom));
+  return { secs, part: secs / SERVE_TIME };
 }
-function onSwipeEnd({ dx, dy }) {                                                     // same swipe, steadier direction
-  const p = match.state.play;
-  if (playing() && aiming && p && p.charId === aiming && p.queued === 'attack') match.swipe(courtDirection(dx, dy));
+function showMark(spot) {
+  aimMark.setVisible(!!spot);
+  if (spot) { aimMark.group.position.set(spot.x, 0, spot.z); aimMark.set(0, { out: false, covered: covered(spot) }); }
 }
-let aiming = null;
-createInput({ onTap, onSwipe, onSwipeEnd, onTouch: sound.unlock });
-document.getElementById('tray').addEventListener('click', (e) => { if (e.detail === 0 && playing()) tapChar(e.target.closest('.card')?.dataset.char); }); // keyboard
 
-// ---------------------------------------------------------------- events
+function onStart() {
+  if (!playing()) return;
+  drag = { key: keyOf(), v: { x: 0, z: 0 }, res: null, target: null, sent: false };
+  held = null;
+}
+function onMove({ dx, dy }) {
+  if (!drag || drag.sent) return;
+  const key = keyOf();
+  if (drag.key && key !== drag.key) { drag.sent = true; sound.stretch(null); return; }   // hit while aiming: spent
+  drag.key ||= key;
+  drag.v = toView(dx, dy);
+  const was = drag.res;
+  drag.res = key ? resolve(drag.v, drag.target) : null;
+  const target = drag.res && drag.res.kind === 'pass' ? drag.res.targetId : null;
+  if (target && target !== drag.target) { sound.play('lock'); sound.buzz(FEEL.buzz.lock); }
+  if (drag.res && (!was || was.kind !== drag.res.kind) && drag.res.kind === 'spike') sound.play('lock');
+  drag.target = target;
+  sound.stretch(drag.res ? Math.min(1, Math.hypot(drag.v.x, drag.v.z) / 12) : null);
+}
+function onEnd({ dx, dy, flick }) {
+  const d = drag; drag = null;
+  sound.stretch(null);
+  if (!d || d.sent || !playing() || (d.key && keyOf() !== d.key)) return;
+  let v = toView(dx, dy);
+  if (flick && Math.hypot(v.x, v.z) < 4) v = { x: 0, z: 30 };          // a fast short flick up: a spike straight ahead (clamped by the rules)
+  const r = resolve(v, d.target);
+  if (!r) { stats.cancels++; return; }                                  // dragged back to the start: nothing happens
+  send(v, r);
+}
+function onCancel() { drag = null; sound.stretch(null); }
+// One release. What the aim showed stays until the ball has gone there.
+function send(v, r) {
+  const p = ours(), key = keyOf();
+  const out = match.release(v);
+  if (out === 'idle') { sound.play('nope'); return; }
+  hud.learn(out);
+  if (out === 'serve') { held = null; return; }
+  if (p) held = { kind: r.kind, targetId: r.kind === 'pass' ? r.targetId : null, spot: r.kind === 'spike' ? r.spot : null, until: () => keyOf() === key || (r.kind === 'pass' && match.state.balls.some((b) => b.pass && b.pass.toId === r.targetId)) };
+}
+// A finger still down when the ball arrives: its line counts, so "I was still aiming" never drops the ball.
+function sendEarly() {
+  if (!drag || drag.sent || !drag.res || drag.res.kind === 'serve') return;
+  const p = ours();
+  if (!p || `${p.charId}:${p.touch}` !== drag.key || p.contactIn > FEEL.early) return;
+  drag.sent = true; sound.stretch(null);
+  send(drag.v, drag.res);
+}
+function onTap({ x, y }) {
+  if (!playing()) return;
+  const s = match.state;
+  if (s.ask === 'block' || s.ask === 'save') {                            // their ball: tap anywhere
+    const r = match.tap(null);
+    if (r !== 'idle') hud.learn(r);
+    return;
+  }
+  const p = ours();
+  if (!p || !(p.choices || []).length) return;
+  const id = charAt(x, y, p.choices.map((c) => c.charId));               // a tap on a teammate = a pass to them
+  if (!id) return;
+  const r = match.tap(id);
+  if (r !== 'pass') return;
+  hud.learn('pass'); sound.play('lock'); sound.buzz(FEEL.buzz.lock);
+  const key = keyOf();
+  held = { kind: 'pass', targetId: id, until: () => keyOf() === key || match.state.balls.some((b) => b.pass && b.pass.toId === id) };
+}
+const input = createInput({ onStart, onMove, onEnd, onCancel, onTap, onTouch: sound.unlock });
+
+// ---------------------------------------------------------------- events: every sound has a motion that says the same thing
 let hitStop = 0;
 const charOf = (id) => match.state.chars.find((c) => c.id === id);
 const kindOf = (id) => KINDS.find((k) => k.id === id);
@@ -243,47 +346,75 @@ const at = (e) => new THREE.Vector3(e.x, e.y ?? 0.05, e.z);
 const shake = (a) => arena.shake(a * calm);
 const stop = (s) => { if (SPEED === 1 && !match.remote) hitStop = Math.max(hitStop, s * calm); };
 const squash = (a) => { for (const s of balls) if (s.id !== null) s.b.squash(a); };
+const say = (charId, text, tone) => { const p = place(charId); hud.word(text, p.x, Math.max(130, p.y - p.h - 18), tone); };
 const on = {
   matchStart() { hud.score(match.state.score); },
   serveReady() { sound.play('whistle'); },
   contact(e) {
-    const accent = kindOf(charOf(e.charId).kind).accent, mine = e.team === 'player';
+    const mine = e.team === 'player';   // every burst is white and small: no warm streaks on the court
     stats.touches++; stats.rally++; stats.longest = Math.max(stats.longest, stats.rally);
-    if (e.kind === 'serve' || e.kind === 'attack') {
-      const p = e.power || 'red';
-      sound.play(p); squash(p === 'green' ? 1 : 0.6); stop(FEEL.stop[p] || 0); shake(FEEL.shake[p]);
-      fx.burst(at(e), p === 'green' ? 0xfff2b0 : accent, p === 'green' ? 24 : p === 'white' ? 12 : 5);
-      if (p === 'green' && mine) { stats.perfect++; sound.buzz(FEEL.buzz.green); }
+    if (e.kind === 'serve') {                                             // the one bar left: its colour is the sound and the size of the hit
+      const p = e.power || 'red', name = { green: 'serveGreen', white: 'serveWhite', red: 'serveRed' }[p] || 'serveRed';
+      sound.play(name); squash(p === 'green' ? 1 : 0.6); stop(p === 'green' ? FEEL.stop.green : 0); shake(FEEL.shake[p] ?? 0);
+      fx.burst(at(e), 0xffffff, p === 'green' ? 12 : p === 'white' ? 6 : 3);
+      if (mine) sound.buzz(p === 'green' ? FEEL.buzz.spike : FEEL.buzz.pass);
+    } else if (e.kind === 'pass') {                                       // a pop, a step higher each touch; the ball squashes and starts to glow
+      sound.play('pass', e.touch || 1); squash(0.35 + 0.1 * (e.touch || 1)); fx.burst(at(e), 0xffffff, 2 + 2 * (e.touch || 1));
+      if (mine) { stats.passes++; sound.buzz(FEEL.buzz.pass); }
+      if ((e.touch || 1) === 1) fx.dust(at({ ...e, y: 0.05 }));
+    } else if (e.kind === 'spike') {                                      // a deep smack: jump (rules), short freeze, shake, all growing with the charge
+      const n = Math.max(1, Math.min(4, e.charge || 1));
+      sound.play('spike', n); squash(0.6 + 0.12 * n); stop(FEEL.stop.spike[n]); shake(FEEL.shake.spike[n]);
+      fx.burst(at(e), 0xffffff, 3 + 3 * n);
+      if (n === 4) say(e.charId, 'Perfect', 'good');
+      if (mine) { stats.spikes++; sound.buzz(FEEL.buzz.spike); }
     } else if (e.kind === 'block') {
-      sound.play('block'); squash(0.8); stop(FEEL.stop.block); shake(FEEL.shake.block); fx.burst(at(e), accent, 14);
+      sound.play('block'); squash(0.8); stop(FEEL.stop.block); shake(FEEL.shake.block); fx.burst(at(e), 0xffffff, 8);
       if (mine) { stats.blocks++; sound.buzz(FEEL.buzz.block); say(e.charId, 'Block!', 'good'); }
     } else if (e.kind === 'dive') {
-      sound.play('dive'); squash(0.7); fx.dust(at({ ...e, y: 0.05 })); fx.burst(at(e), accent, 14);
+      sound.play('dive'); squash(0.7); fx.dust(at({ ...e, y: 0.05 })); fx.burst(at(e), 0xffffff, 8);
       if (mine) { stats.saves++; sound.buzz(FEEL.buzz.dive); say(e.charId, 'Saved!', 'good'); }
-    } else { sound.play(e.kind); squash(0.45); if (e.kind === 'dig') fx.dust(at({ ...e, y: 0.05 })); }
+    }
   },
+  perfectSet(e) {                                                         // three rising notes; the ball's bright trail says it too
+    if (e.team !== 'player') return;
+    stats.perfect++; sound.play('perfect');
+    const id = (e.charIds || [])[e.charIds.length - 1]; if (id) say(id, 'Perfect set', 'good');
+  },
+  drop(e) {                                                               // a dull bounce and a sigh; the player reaches too late ('miss')
+    if (e.team === 'player') stats.drops++;
+    sound.play('drop'); shake(FEEL.shake.drop); if (e.team === 'player') sound.buzz(FEEL.buzz.drop);
+  },
+  land(e) { lastFell(e); },
   power(e) { sound.play(e.style); if (Date.now() - comboAt > 300) hud.power(e.kindId); },
   combo(e) { comboAt = Date.now(); sound.play('combo'); hud.combo(e.name, e.charIds.map((id) => charOf(id).kind)); },
-  quake(e) { sound.play('quake'); fx.shockwave(at(e), kindOf('boulder').accent, e.radius); fx.dust(at(e)); shake(FEEL.shake.quake); },
-  freeze(e) { sound.play('freeze'); const c = charOf(e.charId); fx.burst(new THREE.Vector3(c.x, 1.2, c.z), 0xbfeaff, 18); if (c.team === 'player') say(e.charId, 'Frozen', 'mid'); },
-  pop(e) { sound.play('pop'); fx.burst(at(e), 0xd9b8ff, 14); },
+  quake(e) { sound.play('quake'); fx.shockwave(at(e), 0xffffff, e.radius); fx.dust(at(e)); shake(FEEL.shake.quake); },
+  freeze(e) { sound.play('freeze'); const c = charOf(e.charId); fx.burst(new THREE.Vector3(c.x, 1.2, c.z), 0xdff4ff, 10); if (c.team === 'player') say(e.charId, 'Frozen', 'mid'); },
+  pop(e) { sound.play('pop'); fx.burst(at(e), 0xffffff, 8); },
   net(e) { sound.play('net'); squash(0.5); fx.burst(at(e), 0xffffff, 6); },
   bounce(e) { sound.play('bounce'); squash(0.8); fx.dust(at({ ...e, y: 0.05 })); shake(FEEL.shake.bounce); },
-  saveStart(e) { if (e.team && e.team !== 'player') return; sound.play('slow'); sound.buzz(FEEL.buzz.select); },
-  point(e) {
+  saveStart(e) { if (e.team && e.team !== 'player') return; sound.play('slow'); sound.buzz(FEEL.buzz.lock); },
+  point(e) {                                                              // the crowd roars; the scorers cheer (rules)
     const won = e.team === 'player';
     stats.points++; stats.rally = 0; stats.reasons[e.reason] = (stats.reasons[e.reason] || 0) + 1;
+    held = null; drag && (drag.sent = true); sound.stretch(null);
     hud.score(match.state.score, e.team); hud.point(e.team, e.reason); shake(FEEL.shake.point);
-    sound.play('whistle'); sound.play(won ? 'point' : 'lost');
+    sound.play('whistle'); sound.play(won ? 'roar' : 'lost'); if (won) sound.play('point');
   },
   matchEnd(e) {
     const s = match.state.score;
-    showEndIn(1.3, { score: { ...s }, live: !!live, facts: [['Perfect hits', stats.perfect], ['Longest rally', stats.longest], ['Blocks', stats.blocks]] });
+    if (!match.remote) { try { localStorage.setItem(PLAYED, '1'); } catch { /* storage blocked */ } }
+    showEndIn(1.3, { score: { ...s }, live: !!live, facts: [['Passes', stats.passes], ['Longest rally', stats.longest], ['Blocks', stats.blocks]] });
     sound.play(e.winner === 'player' ? 'win' : 'lose');
-    dlog(`MATCH ${matchNo}: YOU ${s.player} - ${s.rival} RIVAL | ${match.state.time.toFixed(0)} s, points ${stats.points}, touches ${stats.touches}, longest ${stats.longest}, blocks ${stats.blocks}, saves ${stats.saves}, perfect ${stats.perfect}, ended ${JSON.stringify(stats.reasons)}`);
+    dlog(`MATCH ${matchNo}: YOU ${s.player} - ${s.rival} RIVAL | ${match.state.time.toFixed(0)} s, points ${stats.points}, touches ${stats.touches}, longest ${stats.longest}, passes ${stats.passes}, spikes ${stats.spikes}, blocks ${stats.blocks}, saves ${stats.saves}, perfect sets ${stats.perfect}, drops ${stats.drops}, cancels ${stats.cancels}, ended ${JSON.stringify(stats.reasons)}`);
     window.__matchesDone = matchNo; endT = 0;
   },
 };
+// The circle stays a moment where the ball fell, so a lost point shows why.
+function lastFell(e) {
+  const l = { x: e.x, z: e.z, out: Math.abs(e.x) > 4.7 || Math.abs(e.z) > 9.2 };
+  fell.circle.group.position.set(l.x, 0, l.z); fell.circle.set(1, { out: l.out, covered: covered(l) }); fell.circle.setVisible(true); fell.left = FEEL.linger;
+}
 let comboAt = 0, endT = 0, endCard = null;
 const showEndIn = (left, data) => { endCard = { left, data }; };                        // let the last ball bounce first
 
@@ -297,32 +428,6 @@ function begin(made) {                            // a match that runs on this p
   freshScreen(); match.start(); observe(); remember();
 }
 function startMatch() { hud.setRival('Rival'); begin(); }
-
-// ---------------------------------------------------------------- tutorial: a coach inside a real match, see src/tutorial.js
-// Whatever goes wrong in there, the player ends up in a normal match.
-let coach = null;
-const tutorialSeen = () => { try { return !!localStorage.getItem('spikesquad.tutorial'); } catch { return true; } };
-function coached(fn, otherwise) {
-  if (!coach) return otherwise;
-  const c = coach;
-  try { return fn(c); } catch (e) {
-    console.warn('tutorial stopped:', e.message);
-    if (coach === c) { coach = null; try { c.close(); } catch { /* already broken */ } startMatch(); }
-    return otherwise;
-  }
-}
-let opening = false;
-async function startTutorial() {
-  if (opening) return;                             // a second tap while the file loads
-  opening = true;
-  try {
-    const { createTutorial } = await import('./tutorial.js');
-    hud.setRival('Rival');
-    begin(localMatch({ rivalBot: 'tutor', firstTo: 99, playerBot: null }));
-    coach = createTutorial({ match, place, courtDirection, sound, onDone: () => { coach = null; startMatch(); } });
-  } catch (e) { console.warn('no tutorial, starting a match:', e.message); coach = null; startMatch(); }
-  opening = false;
-}
 
 // ---------------------------------------------------------------- live: two phones, see src/net.js and docs/game-notes.md
 // live = { room, role, feed, started, open, hold, gone, bot, mine, theirs }. The host's `hold` is the 3-2-1 both see.
@@ -450,8 +555,7 @@ window.addEventListener('online', () => live?.room.wake());
 window.addEventListener('pagehide', (e) => { if (!e.persisted) live?.room.send({ k: 'bye' }); });
 
 const onPress = (id, fn) => document.getElementById(id).addEventListener('click', () => { sound.unlock(); fn(); });
-onPress('play', () => (tutorialSeen() ? startMatch() : startTutorial()));
-onPress('howto', startTutorial);
+onPress('play', startMatch);
 onPress('again', () => { if (!live) return startMatch(); live.mine = true; live.room.send({ k: 'again' }); rematch(); });
 onPress('friend', () => { hud.showStart(false); hud.showRoom('host', '     '); hud.note('Opening the room', 'wait'); openRoom('host'); });
 onPress('share', () => live && share());
@@ -472,7 +576,7 @@ showMute();
 
 function layout() { renderer.setPixelRatio(pixelRatio); arena.resize(innerWidth, innerHeight, hud.pads()); }
 for (const [i, k] of KINDS.entries()) { portrait(k.id); await loaded(0.7 + 0.15 * ((i + 1) / 6)); }
-hud.build(match.state.chars.filter((c) => c.team === 'player'));
+hud.build(match.state.chars.filter((c) => c.team === 'player'));   // the start screen's line-up
 hud.showHud(); layout();
 window.addEventListener('resize', layout);
 document.fonts?.ready.then(layout);
@@ -499,7 +603,8 @@ function advance(dt) {
     const events = match.step(FEEL.step) || [];
     observe();
     if (live?.feed && live.started) live.feed.events(events, matchNo);
-    for (const e of events) { if (on[e.type]) on[e.type](e); coached((c) => c.event(e)); }
+    for (const e of events) if (on[e.type]) on[e.type](e);
+    sendEarly();
     if (hitStop > 0) { remember(); acc = 0; return; }      // hold exactly on the contact
   }
 }
@@ -516,10 +621,9 @@ function frame(now) {
   const real = Math.min(0.05, Math.max(0, ms / 1000));
   watchSpeed(ms);
   let dt = real;
-  const moving = !live || liveFrame(real, now, ms > 1500), k = coached((c) => c.step(real), 1), pace = Number.isFinite(k) ? Math.max(0, Math.min(3, k)) : 1;   // the coach slows or stops time
+  const moving = !live || liveFrame(real, now, ms > 1500);
   if (hitStop > 0) { hitStop -= real; dt = 0; } else if (!moving) { if (match.state.phase === 'rally') dt = 0; }
-  else if (match.state.phase !== 'menu' || match.remote) advance((SPEED > 1 ? SPEED / 60 : real) * pace);
-  dt *= pace;
+  else if (match.state.phase !== 'menu' || match.remote) advance(SPEED > 1 ? SPEED / 60 : real);
   if (live && live.gone !== null && match.state.phase === 'rally') dt = 0;
   if (endCard && (endCard.left -= real) <= 0) { hud.clearToast(); hud.showEnd(true, endCard.data); endCard = null; }
   if (AUTO) {
@@ -531,7 +635,8 @@ function frame(now) {
   arena.update(real, now / 1000);
   fx.update(dt, clock);
   draw(hitStop > 0 ? 1 : acc / FEEL.step, dt, clock);
-  hud.update(match.state, place);
+  showMark(aimLook().spot);
+  hud.update(match.state, place, { dragging: input.down, serveLeft: serveClock() });
   renderer.render(scene, camera);
 }
 draw(1, 0.016, 0);
@@ -546,4 +651,4 @@ if (keptRoom && !roomInUrl && !AUTO && Date.now() - keptRoom.at < 20 * 60e3) ope
 hud.el.loading.hidden = true;
 requestAnimationFrame(frame);
 
-window.__spike = { get match() { return match; }, get state() { return match.state; }, get pixelRatio() { return pixelRatio; }, get stats() { return stats; }, get live() { return live; }, get coach() { return coach; }, place, charAt, courtDirection, startMatch, renderer };
+window.__spike = { get match() { return match; }, get state() { return match.state; }, get pixelRatio() { return pixelRatio; }, get stats() { return stats; }, get live() { return live; }, get drag() { return drag; }, place, charAt, toView, metres, startMatch, renderer };

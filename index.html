@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Spike Squad</title>
-<meta name="claude:search" content="Spike Squad is a portrait mobile volleyball game played in the browser with one finger. Tap a teammate to receive or pass, swipe to serve and attack, and swipe on the green part of the power bar for a fast hit. Six characters with their own powers, up to three touches a side, blocks, combos and last-second saves. Play the bot, or send a link and play a friend live, each on your own phone. First to 7 points wins.">
+<meta name="claude:search" content="Spike Squad is a portrait mobile volleyball game played in the browser with one finger. Drag toward a teammate or over the net and let go: the ball goes there. Tap to block or save. Six characters with their own powers, up to three touches a side, blocks, combos and last-second saves. Play the bot, or send a link and play a friend live, each on your own phone. First to 7 points wins.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#14203d">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -15,15 +15,16 @@
 <link rel="stylesheet" href="src/ui.css">
 </head>
 <body>
+<div id="safe"></div>
 <canvas id="game" aria-label="Volleyball court"></canvas>
 
 <div id="hud" class="hud" hidden>
-  <div id="saveFx" class="savefx"><div class="savebox"><b>Swipe!</b><i><u id="saveLeft"></u></i></div></div>
+  <div id="saveFx" class="savefx"><div class="savebox"><b>Tap!</b></div></div>
 
   <header class="topbar" id="topbar">
     <div class="score">
       <div class="side you"><span class="label">You</span><b id="sYou">0</b><i class="ball"></i></div>
-      <ol class="touches" id="touches" aria-label="Touches"><li>1</li><li>2</li><li>3</li></ol>
+      <span class="vs" aria-hidden="true"></span>
       <div class="side riv"><i class="ball"></i><b id="sRiv">0</b><span class="label" id="rivalName">Rival</span></div>
     </div>
     <button id="mute" class="mute" data-ui aria-label="Mute sound" aria-pressed="false">
@@ -33,10 +34,9 @@
 
   <p id="backup" class="backup">Using backup connection</p>
   <div id="toast" class="toast" aria-live="polite"></div>
-  <div id="bar" class="bar" aria-hidden="true"><span class="w"></span><span class="g"></span><span class="m"></span></div>
+  <div id="bar" class="bar" aria-hidden="true"><span class="w"></span><span class="g"></span><span class="m"></span><i class="clock"></i></div>
   <div id="words" class="words"></div>
   <p id="hint" class="hint" aria-live="polite"></p>
-  <nav class="tray" id="tray" aria-label="Your squad"></nav>
 </div>
 
 <section id="start" class="overlay" data-ui hidden>
@@ -46,31 +46,31 @@
     <ol class="how" id="how">
       <li>
         <svg viewBox="0 0 88 88" aria-hidden="true">
+          <g class="fig"><circle cx="24" cy="58" r="8"/><path d="M12 82c0-9 5-14 12-14s12 5 12 14z"/></g>
+          <g class="fig mate"><circle cx="64" cy="26" r="8"/><path d="M52 50c0-9 5-14 12-14s12 5 12 14z"/><path class="arms" d="M55 40 50 28M73 40 78 28"/></g>
+          <g class="finger dragger"><circle cx="40" cy="74" r="8"/></g>
+        </svg>
+        <b>Drag</b><span>toward a teammate, or over the net</span>
+      </li>
+      <li>
+        <svg viewBox="0 0 88 88" aria-hidden="true">
+          <path class="net" d="M8 44h72"/><ellipse class="target" cx="60" cy="18" rx="9" ry="5"/>
+          <circle class="ballfly" cx="30" cy="74" r="6"/>
+        </svg>
+        <b>Let go</b><span>the ball goes there</span>
+      </li>
+      <li>
+        <svg viewBox="0 0 88 88" aria-hidden="true">
           <g class="fig"><circle cx="44" cy="27" r="11"/><path d="M27 62c0-13 7-21 17-21s17 8 17 21z"/></g>
           <g class="finger tapper"><circle class="ripple" cx="52" cy="56" r="13"/><circle cx="52" cy="56" r="9"/></g>
         </svg>
-        <b>Tap</b><span>a teammate to receive or pass</span>
-      </li>
-      <li>
-        <svg viewBox="0 0 88 88" aria-hidden="true">
-          <path class="path" d="M30 70 58 20"/><path class="path" d="M44 24 58 20 61 34"/>
-          <g class="finger swiper"><circle cx="30" cy="70" r="9"/></g>
-        </svg>
-        <b>Swipe</b><span>to serve, or attack any time</span>
-      </li>
-      <li>
-        <svg viewBox="0 0 88 88" aria-hidden="true">
-          <rect class="red" x="35" y="10" width="18" height="68" rx="9"/><rect class="white" x="35" y="18" width="18" height="36"/><rect class="green" x="35" y="23" width="18" height="17"/>
-          <rect class="marker" x="28" y="68" width="32" height="6" rx="3"/>
-        </svg>
-        <b>On green</b><span>your swipe hits hardest</span>
+        <b>Tap</b><span>to block or save</span>
       </li>
     </ol>
     <div class="modes">
       <button id="friend" class="btn">Play a friend</button>
       <button id="play" class="btn plain">Play the bot</button>
     </div>
-    <button id="howto" class="link">How to play</button>
   </div>
 </section>
 
