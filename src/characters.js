@@ -16,8 +16,6 @@ export const KINDS = [
   { id: 'boulder', name: 'Boulder', power: 'Quake Slam', accent: 0x9aa3ad, speed: 2.3, reach: 1.15, cd: 2, scale: 1.14,
     desc: 'The shockwave shoves rivals away from the landing spot.' },
   { id: 'wisp',    name: 'Wisp',    power: 'Vanish',     accent: 0x5ff0c8, speed: 3.8, reach: 0.65, cd: 1, scale: 1.0,
-    desc: 'The ball disappears in flight and shows up late.' },
-  { id: 'milo',    name: 'Milo',    power: 'Clean Spike', accent: 0xffc93c, speed: 3.2, reach: 0.7,  cd: 1, scale: 1.0,
     desc: 'No magic. A strong, straight hit that lands where you aim.' },
 ];
 
