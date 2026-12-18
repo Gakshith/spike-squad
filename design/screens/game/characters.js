@@ -1371,6 +1371,16 @@ const getLoader = () => (loaderP ||= Promise.all([
   import('../vendor/jsm/loaders/GLTFLoader.js'), import('../vendor/jsm/utils/SkeletonUtils.js'),
 ]).then(([L, SU]) => ({ loader: new L.GLTFLoader(), SU })));
 
+// A .json model is the same .glb stored as base64 text, for hosts that serve no .glb files.
+function loadGltf(loader, url) {
+  if (!url.endsWith('.json')) return loader.loadAsync(url);
+  return fetch(url).then((r) => r.json()).then((j) => {
+    const bin = atob(j.glb), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return loader.parseAsync(bytes.buffer, '');
+  });
+}
+
 const modelCache = new Map(); // by URL, so kinds sharing a file share one load
 function requestModel(kindId) {
   if (!MODEL_OPTIONS.enabled || (MODEL_OPTIONS.skip || []).includes(kindId)) return null;
@@ -1379,7 +1389,7 @@ function requestModel(kindId) {
   if (!e) {
     e = { gltf: null, SU: null, fit: null, contact: {} };
     e.promise = getLoader()
-      .then(({ loader, SU }) => loader.loadAsync(url).then((gltf) => { stripRootMotion(gltf); prepareModel(gltf); e.gltf = gltf; e.SU = SU; return e; }))
+      .then(({ loader, SU }) => loadGltf(loader, url).then((gltf) => { stripRootMotion(gltf); prepareModel(gltf); e.gltf = gltf; e.SU = SU; return e; }))
       .catch(() => null);
     modelCache.set(url, e);
   }

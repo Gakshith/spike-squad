@@ -6,12 +6,9 @@ import { createCharacter, createBall, MODEL_OPTIONS } from './characters.js';
 import { createArena } from './arena.js';
 
 MODEL_OPTIONS.skip = ['wisp']; // no wisp.glb yet: the procedural figure stands in, without a 404
-// The hosted artifact cannot serve .glb files from models/, so there the models are uploaded assets.
+// The hosted artifact cannot serve .glb files, so there the models load from their base64 .json copies.
 if (!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
-  Object.assign(MODEL_OPTIONS.urls, {
-    ember: '/_blob/bdfae108baf0cfd8464873d315d6f444', glace: '/_blob/94f626073b53da4adf95e4513162373a',
-    mirage: '/_blob/76afe74ed1d39bc7ad15844eaa348af6', boulder: '/_blob/f7665d9cfae4cb93786b2186549a2758',
-  });
+  for (const id of ['ember', 'glace', 'mirage', 'boulder']) MODEL_OPTIONS.urls[id] = new URL('../models/' + id + '.json', import.meta.url).href;
 }
 
 let S = null;
