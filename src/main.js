@@ -8,6 +8,8 @@ import { createHud, zoneOf } from './hud.js';
 // ---------------------------------------------------------------- URL flags
 const Q = new URLSearchParams(location.search);
 const flag = (k) => Q.has(k) && Q.get(k) !== '0' && Q.get(k) !== 'false';
+// Opened from the menu screens: no start card, one match against the bot, then back to the screens' result page.
+const FROM = Q.get('from') === 'screens' ? { mode: Q.get('mode') === 'training' ? 'training' : 'trophy', name: (Q.get('name') || 'Rival').replace(/[^\w .-]/g, '').slice(0, 16), back: Q.get('back') === 'dev' ? 'design/screens/' : '../screens/' } : null;
 const AUTO = flag('auto');                                                    // a bot plays your side too
 const SPEED = Math.max(1, Math.min(120, Math.round(Number(Q.get('speed')) || 1))); // testing: N/60 s per frame
 const MATCHES = Math.max(0, Number(Q.get('matches')) || 0);                   // auto: stop after N (0 = forever)
@@ -439,7 +441,8 @@ const on = {
   matchEnd(e) {
     const s = match.state.score;
     if (!match.remote) { try { localStorage.setItem(PLAYED, '1'); } catch { /* storage blocked */ } }
-    showEndIn(1.3, { score: { ...s }, live: !!live, facts: [['Passes', stats.passes], ['Longest rally', stats.longest], ['Blocks', stats.blocks]] });
+    if (FROM && !live) setTimeout(() => location.replace(`${FROM.back}#/result?mode=${FROM.mode}&win=${e.winner === 'player' ? 1 : 0}&you=${s.player}&riv=${s.rival}&rival=${encodeURIComponent(FROM.name)}`), 2200);
+    else showEndIn(1.3, { score: { ...s }, live: !!live, facts: [['Passes', stats.passes], ['Longest rally', stats.longest], ['Blocks', stats.blocks]] });
     sound.play(e.winner === 'player' ? 'win' : 'lose');
     dlog(`MATCH ${matchNo}: YOU ${s.player} - ${s.rival} RIVAL | ${match.state.time.toFixed(0)} s, points ${stats.points}, touches ${stats.touches}, longest ${stats.longest}, passes ${stats.passes}, spikes ${stats.spikes}, blocks ${stats.blocks}, saves ${stats.saves}, perfect sets ${stats.perfect}, drops ${stats.drops}, cancels ${stats.cancels}, ended ${JSON.stringify(stats.reasons)}`);
     window.__matchesDone = matchNo; endT = 0;
@@ -450,7 +453,7 @@ function lastFell(e) {
   const l = { x: e.x, z: e.z, out: Math.abs(e.x) > 4.7 || Math.abs(e.z) > 9.2 };
   fell.circle.group.position.set(l.x, 0, l.z); fell.circle.set(1, { out: l.out, covered: covered(l) }); fell.circle.setVisible(true); fell.left = FEEL.linger;
 }
-let comboAt = 0, endT = 0, endCard = null;
+let comboAt = 0, endT = 0, endCard = null, fromStarted = false;
 const showEndIn = (left, data) => { endCard = { left, data }; };                        // let the last ball bounce first
 
 // ---------------------------------------------------------------- flow
@@ -661,6 +664,7 @@ function frame(now) {
   else if (match.state.phase !== 'menu' || match.remote) advance(SPEED > 1 ? SPEED / 60 : real);
   if (live && live.gone !== null && match.state.phase === 'rally') dt = 0;
   if (endCard && (endCard.left -= real) <= 0) { hud.clearToast(); hud.showEnd(true, endCard.data); endCard = null; }
+  if (FROM && !fromStarted && match.state.phase === 'menu') { fromStarted = true; startMatch(); hud.setRival(FROM.name); }
   if (AUTO) {
     if (match.state.phase === 'menu') startMatch();
     else if (match.state.phase === 'end' && (!MATCHES || matchNo < MATCHES) && (endT += real) > (SPEED > 1 ? 0.1 : FEEL.endPause)) startMatch();
@@ -680,7 +684,7 @@ if (renderer.compileAsync) await renderer.compileAsync(scene, camera).catch(() =
 await loaded(0.95);
 renderer.render(scene, camera);
 if (roomInUrl.length === 5 && !AUTO) { hud.showRoom('guest', roomInUrl); hud.note(''); }
-else hud.showStart(!AUTO);
+else hud.showStart(!AUTO && !FROM);
 if (!match.view) document.getElementById('friend').disabled = true;             // the stub match has no second player
 const keptRoom = store.get('host');                                             // the phone threw the page away while the link was being sent
 if (keptRoom && !roomInUrl && !AUTO && Date.now() - keptRoom.at < 20 * 60e3) openRoom('host');
