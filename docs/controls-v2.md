@@ -45,7 +45,7 @@ it within two matches. It must feel smooth and exciting: sound and motion answer
 - **Time to choose, same for both sides.** Passes fly a little higher and longer so that a choice takes no hurry:
   aim for 1.4 s or more on touches 2 and 3, and never less than `T.minReceive` (about 1.0 s) from a spike crossing to touch 1.
 - **Powers and combos** work as before, on a spike that crosses the net. `createMatch({ powers: false })` turns them off
-  (a person's first match). Combo partners are marked in the choices so the line can show the combo before the pass.
+  (a person's first match). Combo partners are marked in the choices so the chosen teammate can show the combo before the pass.
 - **Rallies must end.** Target: 3 to 5 crossings per rally and a match in 2 to 3 minutes between equal players. Tune reach and
   ball speed per charge for that, and prove it with `tools/sim.mjs`.
 
@@ -53,7 +53,7 @@ it within two matches. It must feel smooth and exciting: sound and motion answer
 
 ```js
 export const AIM = { dead: 0.6, over: 0.3, inset: 0.5, sticky: 0.8 };   // metres
-// Pure, no state: the same call draws the line on the phone and decides on the host.
+// Pure, no state: the same call shows the aim on the phone and decides on the host.
 // v = { x, z } metres in that team's own view: +x = right, +z = forward (toward the net). The line runs from the hitter to hitter + v.
 export function resolveAim(play, v, prevTargetId = null)
   -> null                                             // shorter than AIM.dead: cancel, nothing changes
@@ -104,26 +104,24 @@ character.setLit(v)            // the player on the ball: rim light and brighter
 character.setAim(yaw | null, pull = 0)   // while the person drags: look along the line, lean back by pull 0..1 (wind-up)
 // new modes. looping: 'call' (hands up, "give it to me"). one-shot: 'miss' (reaches too late, for a drop)
 ball.setCharge(n)              // 0 plain, 1 faint, 2 glow, 3 on fire, 4 perfect set: bright trail. Reads on bright grass.
-fx.createAimLine() -> { group, setVisible(v), update(dt, t),
-  pass(from, to, { locked, combo }),     // from/to { x, y, z }: curved arc ending in the teammate's hands; combo recolours it
-  spike(from, spot, { charge }),         // straight, fast-looking line ending in a target on the rival floor
-  serve(from, dir),                      // direction only
-  commit() }                             // released: the line stays, brighter and still, until setVisible(false)
-fx.createLanding() -> { group, set(progress, color, { out } = {}), setVisible(v) }   // now a simple circle: one clear line,
-                                         // shrinks as progress goes 0..1, dashed when out. Yellow on our side, white on theirs, red when out.
-fx.createOpen() -> { group, set(spots /* [{ x, z }] */), setVisible(v) }             // soft glow on empty rival floor
+// NO LINES, BEAMS OR ARROWS ANYWHERE (owner, 2026-12-17: they look cheap). There is no aim line and no open-space glow.
+fx.createLanding() -> { group, set(progress, { out } = {}), setVisible(v) }
+                               // the only mark on the floor: one small, thin, white circle. Always white, never yellow or red.
+                               // About 0.5 m across, shrinking a little as progress goes 0..1. Out = the same circle, dashed.
+                               // Used twice: where a crossing ball will land, and where a spike is aimed while the person drags.
 ```
-Pass line and spike line must differ in shape as well as colour. Nothing may be readable by colour alone.
+How the person sees the aim without a line: the hitter is lit, turns and winds up toward the aim (`setAim`); for a pass the chosen
+teammate is lit and goes to `'call'` while everyone else dims; for a spike the small white circle sits on the rival floor at the spot.
 
 ## Play lane
 
 - `input.js` reports the drag: start, move (dx, dy px), end, and taps. One finger. A drag may start anywhere on the screen.
 - `main.js` turns px into court metres in the viewer's own view (suggested: the full court length is about 45 % of the screen
-  height), calls `resolveAim(view.play, v, prev)` every move and draws: aim line, lit hitter, lean, the locked teammate in `'call'`,
-  the others dimmed. On finger up it sends `release(v)`. A fast short upward flick counts as a spike straight ahead.
+  height), calls `resolveAim(view.play, v, prev)` every move and shows: lit hitter that turns and winds up, the chosen teammate lit and
+  in `'call'`, the others dimmed, and for a spike the small white circle on the rival floor. No line is ever drawn. On finger up it sends `release(v)`. A fast short upward flick counts as a spike straight ahead.
   If the finger is still down just before contact, it sends the current aim (so "I was still aiming" never drops the ball).
   Dragging back inside `AIM.dead` cancels and sends nothing.
-- The landing circle shows for every ball that crosses the net; the pass line stays until the pass arrives.
+- The landing circle shows for every ball that crosses the net. After a pass is released the chosen teammate stays lit until the ball arrives.
 - **Screen:** remove the six cards, their labels, the attack bar and the early/late words. Keep the score, the serve bar and the
   touch count, shown as the ball's charge. Hints are at most eight words and never stop the game.
 - **Sound and motion** as in the design doc's table: stretch that rises with the drag, click on lock, pop on pass one, higher pop
@@ -131,7 +129,7 @@ Pass line and spike line must differ in shape as well as colour. Nothing may be 
   bounce and a crowd sigh on a drop, crowd roar on a point. Vibrate where the browser can (light for a pass, strong for a spike).
   Every sound has a motion that says the same thing: the game must be clear with sound off.
 - `net.js`: `release` and `tap` replace the old inputs. The guest's `v` is already in its own view; turn it on the host. The guest
-  resolves its own line locally with `resolveAim`, so the line never waits for the network.
+  resolves its own line locally with `resolveAim`, so the aim never waits for the network.
 - First match on a phone: `powers: false`. Live match: the host decides the same way.
 - URL flags stay. `?auto=1` plays the player's side with a bot through the same inputs.
 
