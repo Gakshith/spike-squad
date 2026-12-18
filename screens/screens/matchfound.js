@@ -1,5 +1,18 @@
 // Match found: searching, then the two teams slam in from both sides, VS, a countdown, and on to the match.
 // params: { mode: 'trophy' | 'friend' | 'training', friend: '<friend id>', level: 'easy' | 'normal' | 'hard' }
+
+// Where the real game lives beside these screens. On the public site: ../play/. In the repo: two folders up.
+// Anywhere else (the hosted design artifact) there is no game, so the prototype shows a sample result instead.
+function gameUrl(p, rivalName) {
+  const dev = location.pathname.includes('/design/screens/');
+  const pub = /\.github\.io$/.test(location.hostname);
+  if (!dev && !pub) return null;
+  const base = dev ? '../../' : '../play/';
+  if (p.mode === 'friend') return base;                      // the game's own "Play a friend" link flow
+  const q = new URLSearchParams({ from: 'screens', mode: p.mode === 'training' ? 'training' : 'trophy', rival: p.mode === 'training' ? p.level || 'normal' : 'normal', name: rivalName });
+  if (dev) q.set('back', 'dev');
+  return base + '?' + q;
+}
 import { RIVALS, leagueOf, charById, art, fmt } from '../data.js';
 
 const BALL = `<svg class="mf-ballsvg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.2" fill="#fff" stroke="#14203d" stroke-width="1.2"/><path d="M12 12C12 8 10.2 5.2 6.8 3.9A9.2 9.2 0 0 1 21 13.1C19.2 10.6 15.6 10 12 12z" fill="#2f6fe0"/><path d="M12 12c-2 3.4-1.6 6.8.6 9.2A9.2 9.2 0 0 1 3.2 9.6C5.4 12.4 8.6 13.4 12 12z" fill="#ffcf33"/><path d="M12 12C12 8 10.2 5.2 6.8 3.9M12 12c3.6-2 7.2-1.4 9 1.1M12 12c-2 3.4-1.6 6.8.6 9.2" fill="none" stroke="#14203d" stroke-width="1" stroke-linecap="round"/><circle cx="12" cy="12" r="9.2" fill="none" stroke="#14203d" stroke-width="1.2"/></svg>`;
@@ -177,6 +190,8 @@ export default {
         b.textContent = 'Go!';
         app.fx.bump(b, 1.5);
         later(500, () => {
+          const game = gameUrl(params, rivalFor(params).name);
+          if (game) { location.href = game; return; }       // the real match; it comes back to the result page
           const win = params.win != null ? params.win !== '0' && params.win !== false : visit % 2 === 1;
           app.go('result', { mode: params.mode || 'trophy', win: win ? 1 : 0, rival: rivalFor(params).name }, { replace: true });
         });

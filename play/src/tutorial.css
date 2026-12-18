@@ -1,0 +1,86 @@
+/* The coach layer. Colours, type and plates come from ui.css; this file only adds the coach, the light and the hand. */
+.tut { position: fixed; inset: 0; z-index: 7; pointer-events: none; overflow: hidden; transition: opacity .22s; color: var(--ink); }
+.tut.out { opacity: 0; }
+/* one voice at a time: the coach replaces the one-line hints and the save banner */
+.tutoring .hint, .tutoring .savebox { display: none; }
+/* banners of the match step out of the coach's way */
+.tutoring .toast, .tutoring .toast.point { top: 40%; }
+.tutoring:has(.tut.big) .toast { top: calc(var(--top) + 104px); }
+.tutoring:has(.tut.big) .bar { visibility: hidden; }
+
+/* ---------- light on one player and their card ---------- */
+.tut-dim {
+  position: absolute; inset: 0; background: rgba(12, 20, 46, .68); opacity: 0; transition: opacity .2s;
+  --x: 50vw; --y: 60vh; --r: 70px; --cx: -200px; --cy: -200px;
+  -webkit-mask-image: radial-gradient(circle at var(--x) var(--y), transparent calc(var(--r) * .86), #000 var(--r)), radial-gradient(circle at var(--cx) var(--cy), transparent 42px, #000 52px);
+  mask-image: radial-gradient(circle at var(--x) var(--y), transparent calc(var(--r) * .86), #000 var(--r)), radial-gradient(circle at var(--cx) var(--cy), transparent 42px, #000 52px);
+  -webkit-mask-composite: source-in; mask-composite: intersect;
+}
+.tut-dim.on { opacity: 1; }
+/* slow motion has a look of its own: the edges close in */
+.tut::before { content: ''; position: absolute; inset: 0; opacity: 0; transition: opacity .35s; background: radial-gradient(78% 52% at 50% 52%, transparent 45%, rgba(12, 20, 46, .62)); }
+.tut.slow::before { opacity: 1; }
+
+/* ---------- hand ---------- */
+.tut-hand { position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; transition: opacity .15s; }
+.tut-hand.on { opacity: 1; }
+.tut-hand > div { position: absolute; left: -23px; top: -3px; width: 70px; height: 72px; transform-origin: 34% 4%; filter: drop-shadow(0 5px 0 rgba(12, 20, 46, .35)); }
+.tut-hand .glove { fill: #fff; stroke: var(--ink); stroke-width: 4; stroke-linejoin: round; }
+.tut-hand .fold { fill: none; stroke: var(--ink); stroke-width: 3; stroke-linecap: round; opacity: .35; }
+.tut-ring { position: absolute; left: -24px; top: -24px; width: 48px; height: 48px; border-radius: 50%; border: 5px solid var(--sun); opacity: 0; }
+.tut-trail { position: absolute; left: -11px; top: -112px; width: 22px; height: 122px; border-radius: 11px; background: linear-gradient(var(--sun), rgba(255, 207, 51, 0)); opacity: 0; transform-origin: 50% 100%; }
+.tut-hand.flip > div { scale: -1 1; left: -47px; transform-origin: 66% 4%; }
+.tut-hand.tap > div { animation: tut-tap 1s infinite; }
+.tut-hand.tap .tut-ring { animation: tut-ring 1s infinite; }
+.tut-hand.swipe > div { animation: tut-swipe 1.25s infinite; }
+.tut-hand.swipe .tut-trail { animation: tut-trail 1.25s infinite; }
+
+/* ---------- coach and bubble ---------- */
+.tut-coach { position: absolute; left: -6px; top: calc(var(--top) + 98px); height: clamp(112px, 19vh, 156px); aspect-ratio: 1; transform-origin: 40% 100%; }
+.tut-body { width: 100%; height: 100%; transform-origin: 50% 100%; }
+.tut-body img, .tut-body svg { display: block; height: 100%; width: 100%; object-fit: contain; object-position: 50% 100%; overflow: visible; }
+.tut:not(.big)[data-pose="point"] .tut-body > * { scale: -1 1; }       /* the art points left, the court is on the right */
+.tut-bubble {
+  position: absolute; left: calc(clamp(112px, 19vh, 156px) - 4px); top: calc(var(--top) + 112px); max-width: min(232px, calc(100vw - clamp(112px, 19vh, 156px) - 6px));
+  padding: 11px 15px 12px; border-radius: 18px; background: var(--paper); box-shadow: 0 4px 0 rgba(20, 32, 61, .3); transform-origin: -8px 70%; isolation: isolate;
+}
+.tut-bubble::before { content: ''; position: absolute; left: -9px; bottom: 16px; width: 20px; height: 20px; border-radius: 4px; background: inherit; rotate: 45deg; z-index: -1; }
+.tut-bubble p { font: 400 20px/1.16 var(--display); text-wrap: balance; white-space: pre-line; }
+.tut.big .tut-coach { left: 50%; top: auto; bottom: calc(var(--tray-h, 100px) - 2px); height: min(42vh, 320px); translate: -50% 0; }
+.tut.big .tut-bubble { left: 50%; translate: -50% 0; top: auto; bottom: calc(var(--tray-h, 100px) + min(42vh, 320px) + 12px); max-width: min(310px, 88vw); width: max-content; padding: 14px 22px 16px; border-radius: 22px; text-align: center; transform-origin: 50% 110%; }
+.tut.big .tut-bubble p { font-size: 27px; line-height: 1.12; }
+.tut.big .tut-bubble::before { left: 50%; bottom: -8px; margin-left: -10px; }
+
+.tut-body .skin, .tut-body .neck { fill: #c98a5e; } .tut-body .neck { fill: #b3774d; }
+.tut-body .hair { fill: #2b2a3a; } .tut-body .band, .tut-body .whistle { fill: var(--sun); }
+.tut-body .shirt { fill: var(--blue); } .tut-body .zip { stroke: #fff; stroke-width: 5; }
+.tut-body .arm { fill: none; stroke: #c98a5e; stroke-width: 30; stroke-linecap: round; }
+.tut-body .eye { fill: var(--ink); } .tut-body .t { fill: #fff; }
+.tut-body .brow, .tut-body .m, .tut-body .cord { fill: none; stroke: var(--ink); stroke-width: 6; stroke-linecap: round; } .tut-body .cord { stroke: var(--sun-d); stroke-width: 4; }
+
+/* ---------- progress and skip ---------- */
+.tut-bar { position: absolute; left: 8px; right: 8px; top: calc(var(--top) + 56px); max-width: 520px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; }
+.tut-dots { display: flex; align-items: center; gap: 5px; height: 34px; padding: 0 11px; border-radius: 13px; background: var(--ink); }
+.tut-dots li { width: 8px; height: 8px; border-radius: 10px; background: #46557f; overflow: hidden; }
+.tut-dots li b { display: none; font: 400 14px/22px var(--display); color: var(--ink); white-space: nowrap; }
+.tut-dots li.now { width: auto; height: 22px; padding: 0 9px; background: var(--sun); animation: tut-pop .4s var(--pop); }
+.tut-dots li.now b { display: block; }
+.tut-dots li.done { background: #6df09a; }
+.tut-skip { pointer-events: auto; position: relative; height: 34px; padding: 0 15px; border-radius: 13px; background: var(--ink); color: #fff; font-size: 15px; font-weight: 800; touch-action: manipulation; }
+.tut-skip::after { content: ''; position: absolute; inset: -5px -8px; }  /* 44 px to the finger */
+.tut-confetti { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+@keyframes tut-pop { from { scale: .5; } }
+@keyframes tut-tap { 0%, 100% { transform: translate(8px, 12px) rotate(4deg); } 38%, 52% { transform: scale(.92); } }
+@keyframes tut-ring { 0%, 36% { opacity: 0; scale: .5; } 44% { opacity: 1; } 90%, 100% { opacity: 0; scale: 1.8; } }
+@keyframes tut-swipe { 0% { transform: translateY(8px); opacity: 0; } 14%, 26% { transform: scale(.94); opacity: 1; } 62%, 80% { transform: translateY(-112px); opacity: 1; } 94%, 100% { transform: translateY(-112px); opacity: 0; } }
+@keyframes tut-trail { 0%, 26% { opacity: 0; transform: scaleY(0); } 60% { opacity: .95; transform: none; } 88%, 100% { opacity: 0; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .tut *, .tut { animation: none !important; transition: none !important; }
+  .tut-hand.tap .tut-ring { opacity: 1; } .tut-hand.swipe .tut-trail { opacity: .95; transform: none; }
+}
+@media (max-height: 720px) {
+  .tut-coach { top: calc(var(--top) + 92px); height: 108px; }
+  .tut-bubble { left: 104px; top: calc(var(--top) + 98px); max-width: min(240px, calc(100vw - 116px)); }
+  .tut-bubble p { font-size: 18px; }
+}
