@@ -1,7 +1,7 @@
-# Match notes (controls v2)
+# Match notes (controls v2 + five players)
 
-What `src/match.js`, `src/bot.js` and `tools/sim.mjs` do, as built. The rules are in `docs/controls-v2.md`, which wins over
-`docs/module-contract.md`. Every tuning number is in `T` at the top of `src/match.js`, every bot number in `LEVELS` in `src/bot.js`.
+What `src/match.js`, `src/bot.js` and `tools/sim.mjs` do, as built. The rules are in `docs/five-players.md`, then `docs/controls-v2.md`,
+which win over `docs/module-contract.md`. Every tuning number is in `T` at the top of `src/match.js`, every bot number in `LEVELS` in `src/bot.js`.
 
 **All balance here is measured with bots playing through the same view and inputs as a person. No person has played it yet.**
 
@@ -19,8 +19,36 @@ at most three touches, no double touch, every pass and spike was released by a p
 every spike lands exactly where it was aimed (within 5 cm), no point ever from a ball out, charge = touch (4 only with a perfect set),
 choices (at most three, one per slot, never the hitter, a rival or a frozen teammate, none on touch 3), the other side never sees what was queued,
 time to choose (touch 1 at least `T.minReceive` after a ball comes over, touches 2 and 3 at least 1.4 s), teammates keep the gap,
-receivers are never frozen, rotation, server, score, no slow motion, powers off means no power, no teleporting, everybody moves in a long rally,
+receivers are never frozen, score, no slow motion, powers off means no power, no teleporting, everybody moves in a long rally,
 a bot is never offered a save, same seed = same match at 30 and 60 fps, junk input changes nothing, fair between equals, rally length and match time.
+Five players: five a side in 2-1-2 with the roles asked for, no `rotate` event and no role ever changes, the serve order (the game's pick is the
+first one unused; nobody serves a second turn before all five served one), `serverPick` and an accepted `tapAs` pick only while that side may pick,
+`view.serve` (server, `canPick` per side, five options in a stable order, `used`, `left`), match time = pace x real time,
+the serve limit is 8 real seconds at pace 0.9, 1 and 0.5, with or without a pick, and a pick after the release is refused.
+
+## Five players (2026-12-18)
+
+- **Shape.** `PLACES` in `src/match.js`, metres in the team's own view: front left/right (-2.4 / 2.4, 2.0 from the net), middle (0, 4.6),
+  back left/right (-2.6 / 2.6, 7.0). Default `ROLES`: front `ember`, `boulder`; mid `glace`; back `mirage`, `wisp`.
+  `createMatch({ roles })` takes `{ [kind]: role }` or `{ player, rival }`; two of a role stand left then right in `ROSTER` order; a wrong shape falls back
+  to the default. `chars[].role`; `pos` is gone. Nobody rotates.
+- **Jobs.** `T.hold` says where players without the ball stand, by role: receiving a serve (front 3, mid 4.8, back 6.6), covering while we have it
+  (3.2, 4.4, 5.6), defending while they build (front at the net 1.15 to block, mid in the middle 4.3 following their hitter a little, back 6.6 deep).
+  The middle player steps aside for a front teammate still running back to the net through the middle.
+  Only front players block, and only from within 3.6 m of the net (`T.block.near`); a block counts only with the body within 1.5 m of it (`T.block.depth`).
+- **Setter.** Pass choices are scored by `T.lean`: on touch 1 the middle player is the top choice (spot 2.6 m from the net in the middle), then the
+  fronts; on touch 2 the fronts. So a normal first pass shows front left / middle / front right as `left` / `mid` / `right`. The person still picks.
+- **Serving.** No rotation. A side that wins the serve back (or serves first) gets a new serve turn: the game picks the first unused character in the
+  order back right, back left, middle, front right, front left (`serverPick`, `auto: true`), and `view.serve.canPick` is true for that side until the serve
+  is released. `tapAs(team, charId)` on an unused teammate then picks them (`'pick'`, `serverPick` `auto: false`); anything else is `'idle'`.
+  The same server keeps serving while the side wins (no event, no pick). A server is `used` from the release (or a serve fault); when all five are used
+  they all become free at that side's next new turn. A new server walks to the serve place (the ball is handed over in a short arc); the bar comes back
+  when they stand there. The 8 s limit runs from the first time a server stood ready and never restarts. After the serve the server runs back to their
+  own place at running speed.
+- **Pace.** `T.pace = 0.9` (`createMatch({ pace })` overrides, 0.25 to 2): each fixed step of `T.step` real seconds advances match time by
+  `T.step x pace`. Everything inside the match (flights, running, timers, windows, the serve bar) is 10 % slower; `state.time` is match time.
+  The serve limit (8 s) and the point pause (0.9 s) stay real seconds. Bots and the sim's persons react in real seconds (`api.pace`), like a person.
+  All times in this file and in `T` are match seconds unless they say real.
 
 ## How it plays
 
@@ -65,16 +93,50 @@ a bot is never offered a save, same seed = same match at 30 and 60 fps, junk inp
 
 ## The contract's open points, as built
 
+- `view(team).serve` while a serve waits: `{ team, charId, canPick, options: [{ charId, used }], left }`, else null; `left` is real seconds to the fault.
+  `state.serve` is the player side's. `state.pace` is the pace in use.
 - During a serve, `view.play` is the server with `touch: 0`, `charge: 0`, `choices: []`, `contactIn: null`. So `resolveAim(view.play, v)` gives `{ kind: 'serve' }`.
 - For the other side's play, `queued` is null and `choices` and `open` are empty, and `contactIn` counts to their spike height whatever they queued.
 - `status` is `'next'` only on your own side.
 - `tapAs(team, charId)`: a teammate who is a choice = pass. Anything else falls through to save, then block, else `idle`.
 - The tutorial rival (`'tutor'`): three touches, never blocks, no powers, its spikes go to where a character stands to receive.
-  For the three lessons: `match.tutor({ to: charId })` sends its next ball to that character ("Drag to Milo" can then be set up on any receiver),
+  For the three lessons: `match.tutor({ to: charId })` sends its next ball to that character (where that role stands to receive: `T.tutor.home`),
   `match.tutor({ spike: true })` makes it spike straight on into a blocker's hands until `spike: false` ("Tap to block!"),
   `match.tutor({ save: true })` sends its next ball to a gap nobody reaches, with the save cooldown ignored.
 
-## Numbers (2026-12-17)
+## Numbers, five players (2026-12-18)
+
+`node tools/sim.mjs 40`, 910 matches, every rule check and target passing. Match time in **real** seconds (match seconds are 0.9 of it);
+the match-time target of 2 to 3 minutes is 133 to 200 real seconds at pace 0.9. Over the net per rally counts the serve.
+
+| Test | Player side's share of points | Match (real s) | Over the net per rally: mean, median, 90th pct | Drops, blocks, saves, server picks per match |
+| --- | --- | --- | --- | --- |
+| script v script | 49.1 % | 182 | 3.37, 3, 6 | 0.6, 3.4, 0, 2.3 |
+| script v normal (the rival on phones) | 46.5 % | 164 | 3.30, 3, 5 | 0.5, 2.3, 0, 1.8 |
+| driver v normal (the play lane's test player) | 72.2 % | 134 | 3.48, 3, 6 | 0.2, 3.1, 1.3, 2.5 |
+| driver v driver (shown, not a target) | 46.2 % | 134 | 2.77, 2, 4 | 0.0, 0.0, 2.0, 5.0 |
+| casual v casual | 47.8 % | 168 | 3.14, 3, 5 | 0.4, 2.8, 0, 1.8 |
+| good v good | 48.7 % | 158 | 3.06, 3, 5 | 0.2, 4.2, 0, 2.9 |
+| two persons, no lag | 46.7 % | 181 | 3.55, 3, 6 | 0.6, 2.8, 3.8, 1.9 |
+| two persons, guest 0.1 s late | 49.0 % | 189 | 3.57, 3, 6 | 0.4, 2.4, 3.9, 2.4 |
+| two persons, guest 0.25 s late | 50.5 % | 189 | 3.55, 3, 6 | 0.4, 1.9, 3.9, 2.1 |
+| two persons, host 0.25 s late | 49.1 % | 195 | 3.56, 3, 6 | 0.5, 2.5, 4.0, 2.3 |
+| two persons, a side handed to a bot and back 19 times a match | 49.7 % | 184 | 3.55, 3, 6 | 1.1, 2.9, 3.5, 2.4 |
+| casual v normal | 53.4 % | 167 | 3.26, 3, 5 | 0.5, 2.9, 0, 2.1 |
+| casual v easy | 57.0 % | 154 | 2.92, 3, 4 | 1.5, 1.7, 0, 1.9 |
+| good v hard | 44.8 % | 165 | 3.13, 3, 5 | 0.2, 4.6, 0, 2.7 |
+| first match, powers off | 50.5 % | 202 | 3.98, 3, 7 | 0.7, 4.0, 0, 2.4 |
+| other roles (Team screen) | 43.5 % (10 matches) | 162 | 3.02, 3, 5 | 0.4, 2.0, 0, 1.7 |
+| v the tutorial rival | 97.2 % | 150 | 4.47, 3, 7 | |
+
+Against six players (below), in match time: rallies are a little shorter (script v normal 3.81 to 3.30, script v script 3.63 to 3.37, good v good
+3.05 to 3.06): five defenders leave more floor nobody reaches. Fairness is unchanged (equal pairs 47 to 51 %), and a new person against `normal`
+keeps 46.5 % of points (46 to 49 % before). Blocks fell by about a third (two front blockers, not three). Perfect sets went up for
+quick players (script 15 to 19 a match), because bots now react in real seconds and the match is slower. No `T` number was retuned for five players:
+tuning stays frozen (lead, 2026-12-17). The only structural fixes: a front player far from the net cannot block, and the middle player steps aside
+for a front teammate running back to the net (without it, teammates were under 1.5 m apart 3 times as often). No serve faults in any test.
+
+## Numbers, six players, before (2026-12-17)
 
 `node tools/sim.mjs`, 900 matches, every rule check and target passing.
 - **Driver** is the play lane's in-page test player as it describes itself: it spikes at `view.play.open` in turn (a person never sees it),
@@ -124,6 +186,13 @@ fixed mid-court spots where the back row stands. `open` now uses where defenders
 most spikes and plays 3.4 balls over the net per rally. Two drivers that always hit mid court would still rally for ever; so would two people.
 
 ## Known weak points
+
+- **Five players, from bots only.** The middle player as setter is a scoring preference in `T.lean`, not a rule: a person can still pass
+  anywhere. Whether kids read "front left / middle / front right" as the three choices needs the owner's phone test.
+- **The server's empty place.** A picked front player serves from the back line and runs home at running speed (about 3 s); a quick attack
+  into that empty front place is the price of the pick, as the contract wants. Not measured separately.
+- **`driver v driver`** (both sides hitting hidden `open` floor) rallies 2.8 times over the net, under the old target of 3: with five defenders
+  open floor exists on most spikes. People never see `open`; the person-like tests stay at 3.1 to 3.6.
 
 - **Long rallies happen.** The play lane's second script (no `open`; spikes left, middle or right, 3.5 or 6.5 m deep, in turn, fast releases)
   over 40 matches against `normal`: 45.1 % of points, 192 s a match, 4.56 balls over the net per rally (median 4, 90th percentile 8, longest 20).

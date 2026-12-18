@@ -76,6 +76,8 @@ export function createSound({ off = false } = {}) {
     roar()  { crowd(1.6, 0.5, true); },
     whistle() { for (const [at, d] of [[0, 0.11], [0.16, 0.34]]) { tone(2350, 2300, d, 0.13, 'triangle', at, 0.015); tone(2410, 2370, d, 0.1, 'sine', at, 0.015); noise(d, 0.05, 2400, 3, at); } },
     nope()  { tone(190, 140, 0.11, 0.2, 'triangle'); },
+    // a new server: a short bright double tick, lighter than a pass
+    pick()  { tone(880, 1175, 0.07, 0.12, 'triangle'); tone(1175, 1175, 0.08, 0.09, 'triangle', 0.06); },
     slow()  { noise(0.5, 0.3, 1800, 0.7, 0, 'lowpass', 160); tone(170, 60, 0.5, 0.3); },
     freeze() { tone(1900, 2900, 0.25, 0.1, 'sine'); tone(2500, 1500, 0.35, 0.08, 'sine', 0.06); noise(0.2, 0.12, 6000, 1); },
     quake() { tone(80, 30, 0.55, 0.9); noise(0.45, 0.45, 220, 0.6); },

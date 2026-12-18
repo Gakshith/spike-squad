@@ -27,8 +27,8 @@ const FEEL = {
   early: 0.1,                                     // s before contact: a finger still down sends its line then
   stop: { spike: [0, 0.035, 0.05, 0.07, 0.085], block: 0.045, green: 0.05 },   // hit-stop by charge, seconds
   shake: { spike: [0, 0.08, 0.16, 0.26, 0.34], green: 0.25, white: 0.1, red: 0.03, block: 0.22, quake: 0.45, bounce: 0.12, point: 0.2, drop: 0.12 },
-  buzz: { pass: [10], spike: [28], block: [18], dive: [14, 30, 20], lock: [5], drop: [8, 40, 8] },
-  dim: 0.6,                                       // the teammates not in the line while aiming
+  buzz: { pass: [10], spike: [28], block: [18], dive: [14, 30, 20], lock: [5], drop: [8, 40, 8], pick: [12] },
+  dim: 0.6,                                       // the teammates not in the line while aiming, and servers already used
   tapReach: 62,                                   // px: how far from a teammate a tap still counts as theirs
   linger: 1.2,                                    // s the circle stays where a ball fell
   covered: 0.8,                                   // m: a circle with a player this close fades away (receivers stand ~0.45 m in front of the spot)
@@ -51,7 +51,7 @@ async function load(name, complete) {
 }
 const [arenaMod, charMod, matchMod] = await Promise.all([
   load('arena', (m) => m.createArena && m.COURT.halfL === 9),
-  load('characters', (m) => m.createCharacter && m.KINDS.length === 6),
+  load('characters', (m) => m.createCharacter && m.KINDS.length === 5),
   load('match', (m) => m.createMatch),
 ]);
 const { KINDS, createCharacter, renderPortrait, createBall, createFx, MODEL_OPTIONS } = charMod;
@@ -103,7 +103,7 @@ for (const c of match.state.chars) {
   o.hitMesh.userData.charId = c.id;
   scene.add(o.group);
   views.set(c.id, { o, seq: -1, mode: '', prev: { x: c.x, y: c.y, z: c.z, yaw: c.yaw }, cur: { x: c.x, y: c.y, z: c.z, yaw: c.yaw }, dim: 0, lit: false, aim: null, call: false });
-  await loaded(0.4 + 0.3 * (++built / 12));
+  await loaded(0.4 + 0.3 * (++built / (KINDS.length * 2)));
 }
 const balls = Array.from({ length: 3 }, () => {
   const b = createBall(), shadow = fx.createShadow(), landing = fx.createLanding();
@@ -148,7 +148,7 @@ function draw(k, dt, t) {
     if (call !== v.call) { v.call = call; v.seq = -1; }                         // back to what the rules say when the call ends
     if (call) { if (v.mode !== 'call') { o.setMode('call', 0); v.mode = 'call'; } }
     else if (v.seq !== c.modeSeq || v.mode !== c.mode) { o.setMode(c.mode, c.modeDur); v.seq = c.modeSeq; v.mode = c.mode; }
-    const dim = look.dim && c.team === 'player' && c.id !== look.litId && c.id !== look.callId ? FEEL.dim : 0;
+    const dim = (look.dim && c.team === 'player' && c.id !== look.litId && c.id !== look.callId) || look.used?.has(c.id) ? FEEL.dim : 0;
     if (dim !== v.dim) { o.setDim(dim); v.dim = dim; }
     const lit = c.id === look.litId || c.id === look.callId;
     if (lit !== v.lit) { o.setLit?.(lit); v.lit = lit; }
@@ -249,6 +249,11 @@ function aimLook() {
   }
   if (held && !held.until()) held = null;
   look.dim = !!look.callId;
+  const sv = serving;                                                     // our serve: the server wears the outline;
+  if (sv && sv.team === 'player' && !look.callId) {                       // while picking is open, servers already used are dimmed
+    look.litId = sv.charId;
+    if (pickable(sv)) look.used = new Set(sv.options.filter((o) => o.used && o.charId !== sv.charId).map((o) => o.charId));
+  }
   if (r && (p || s.ask === 'serve')) {
     const v = drag.v, len = Math.hypot(v.x, v.z);
     look.aim = { yaw: yawOf(v), pull: Math.min(1, len / 9) };
@@ -256,15 +261,42 @@ function aimLook() {
   }
   return look;
 }
-// The serve must come within T.serve.auto s of the bar appearing, or it is a fault: the HUD shows the time running down.
+// The serve must come within T.serve.auto real seconds, or it is a fault: the HUD shows the time running down.
+// The rules' own count (view.serve.left) wins; without it, real seconds on this phone since the serve began, so a slower
+// match (T.pace) never stretches the clock, and a changed server (the bar hides while they walk) never restarts it.
 const SERVE_TIME = matchMod.T?.serve?.auto ?? 8;
 let serveFrom = null;
-function serveClock() {
-  const s = match.state;
-  if (s.ask !== 'serve' || !s.bar) { serveFrom = null; return null; }
-  serveFrom ??= s.time;
-  const secs = Math.max(0, SERVE_TIME - (s.time - serveFrom));
+function serveClock(realNow) {
+  const s = match.state, sv = serving;
+  if (!sv && !(s.ask === 'serve' && s.bar)) { serveFrom = null; return null; }
+  if (sv && sv.team !== 'player') { serveFrom = null; return null; }
+  if (serveFrom && serveFrom.key !== pointKey()) serveFrom = null;
+  serveFrom ??= { key: pointKey(), at: realNow };
+  const secs = Math.max(0, sv && Number.isFinite(sv.left) ? sv.left : SERVE_TIME - (realNow - serveFrom.at) / 1000);
   return { secs, part: secs / SERVE_TIME };
+}
+
+// ---------------------------------------------------------------- picking the server (docs/five-players.md)
+// view.serve: { team, charId, canPick, options: [{ charId, used }] } while a serve waits, else null. A match.js from before
+// five players has none, and then nothing here happens. Picks close for this serve once the serve drag starts.
+let serving = null, pickShut = null;
+const pointKey = () => { const s = match.state; return `${matchNo}:${s.score.player}-${s.score.rival}`; };
+function readServe() {
+  const s = match.state;
+  if ('serve' in s) return s.serve || null;
+  return match.view && !match.remote ? match.view('player').serve || null : null;
+}
+const pickable = (sv) => !!sv && sv.team === 'player' && sv.canPick && pickShut !== pointKey() && playing();
+const pickFree = (sv) => sv.options.filter((o) => !o.used && o.charId !== sv.charId).map((o) => o.charId);
+function tapPick(x, y) {                                                  // true when the tap was meant for the pick
+  const sv = serving = readServe();
+  if (!pickable(sv)) return false;
+  const id = charAt(x, y, sv.options.filter((o) => o.charId !== sv.charId).map((o) => o.charId));
+  if (!id) return true;                                                   // a tap on the floor: nothing
+  if (!pickFree(sv).includes(id) || match.tap(id) !== 'pick') { sound.play('nope'); return true; }
+  serving = readServe() || serving;
+  hud.learn('pick'); sound.play('pick'); sound.buzz(FEEL.buzz.pick);
+  return true;
 }
 function showMark(spot) {
   aimMark.setVisible(!!spot);
@@ -273,6 +305,7 @@ function showMark(spot) {
 
 function onStart() {
   if (!playing()) return;
+  if (serving && serving.team === 'player') pickShut = pointKey();      // the serve drag began: the server is final
   drag = { key: keyOf(), v: { x: 0, z: 0 }, res: null, target: null, sent: false };
   held = null;
 }
@@ -320,6 +353,7 @@ function sendEarly() {
 }
 function onTap({ x, y }) {
   if (!playing()) return;
+  if (tapPick(x, y)) return;
   const s = match.state;
   if (s.ask === 'block' || s.ask === 'save') {                            // their ball: tap anywhere
     const r = match.tap(null);
@@ -350,6 +384,7 @@ const say = (charId, text, tone) => { const p = place(charId); hud.word(text, p.
 const on = {
   matchStart() { hud.score(match.state.score); },
   serveReady() { sound.play('whistle'); },
+  serverPick(e) { if (!e.auto && e.team !== 'player') sound.play('pick'); },   // our own pick sounded on the tap
   contact(e) {
     const mine = e.team === 'player';   // every burst is white and small: no warm streaks on the court
     stats.touches++; stats.rally++; stats.longest = Math.max(stats.longest, stats.rally);
@@ -575,7 +610,7 @@ onPress('mute', () => { sound.setMuted(!sound.muted); showMute(); });
 showMute();
 
 function layout() { renderer.setPixelRatio(pixelRatio); arena.resize(innerWidth, innerHeight, hud.pads()); }
-for (const [i, k] of KINDS.entries()) { portrait(k.id); await loaded(0.7 + 0.15 * ((i + 1) / 6)); }
+for (const [i, k] of KINDS.entries()) { portrait(k.id); await loaded(0.7 + 0.15 * ((i + 1) / KINDS.length)); }
 hud.build(match.state.chars.filter((c) => c.team === 'player'));   // the start screen's line-up
 hud.showHud(); layout();
 window.addEventListener('resize', layout);
@@ -634,9 +669,10 @@ function frame(now) {
   clock += dt;
   arena.update(real, now / 1000);
   fx.update(dt, clock);
+  serving = readServe();
   draw(hitStop > 0 ? 1 : acc / FEEL.step, dt, clock);
   showMark(aimLook().spot);
-  hud.update(match.state, place, { dragging: input.down, serveLeft: serveClock() });
+  hud.update(match.state, place, { dragging: input.down, serveLeft: serveClock(now), pick: pickable(serving) && pickFree(serving).length > 0 });
   renderer.render(scene, camera);
 }
 draw(1, 0.016, 0);

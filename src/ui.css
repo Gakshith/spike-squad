@@ -112,7 +112,9 @@ ol, ul, dl, dd, p, h1, h2 { margin: 0; padding: 0; list-style: none; }
 .panel { width: 100%; max-width: 400px; margin: auto; text-align: center; }
 .logo { font: 400 clamp(46px, 15vw, 62px)/1 var(--display); letter-spacing: -.01em; color: var(--sun); }
 .logo span { color: #fff; }
-.roster { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 20px 0 22px; }
+.roster { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin: 20px 0 22px; }
+.roster li { grid-column: span 2; }
+.roster li:nth-child(4):last-child, .roster li:nth-child(4):nth-last-child(2) { grid-column: 2 / span 2; }   /* five: three, then two centred */
 .roster li { border-radius: 14px; background: var(--paper); color: var(--ink); padding: 4px 4px 9px; }
 .roster .pic { height: 78px; border-radius: 11px; position: relative; overflow: hidden; }
 .roster .pic::before { content: ''; position: absolute; inset: 0; background: var(--accent); opacity: .55; }
@@ -127,7 +129,6 @@ ol, ul, dl, dd, p, h1, h2 { margin: 0; padding: 0; list-style: none; }
 .how .finger { fill: #fff; stroke: var(--ink); stroke-width: 2; }
 .how .fig.mate { fill: #8fb5f5; animation: lit 2.2s var(--out) infinite; }
 .how .arms { fill: none; stroke: #8fb5f5; stroke-width: 4; stroke-linecap: round; opacity: 0; animation: arms 2.2s var(--out) infinite; }
-.how .net { stroke: #c5cee6; stroke-width: 2; stroke-dasharray: 4 3; }
 .how .target { fill: none; stroke: #fff; stroke-width: 2; }
 .how .ballfly { fill: #fff; stroke: var(--ink); stroke-width: 2; animation: fly 2.2s var(--out) infinite; }
 .how .dragger { animation: drag 2.2s var(--out) infinite; }

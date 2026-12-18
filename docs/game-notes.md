@@ -3,6 +3,7 @@
 What the play lane's files do: `index.html`, `src/main.js`, `src/net.js`, `src/relay.js`, `src/input.js`, `src/hud.js`, `src/sound.js`,
 `src/ui.css`. The shell holds no rules. It reads `match.state`, plays the events of `match.step`, and sends `match.release(v)`
 and `match.tap(id | null)`. Controls v2 (`docs/controls-v2.md`): **drag, let go**: the players show the aim, the ball goes there; tap to block or save.
+Five players (`docs/five-players.md`): five a side in a fixed 2-1-2 shape, no rotation, tap a teammate to pick who serves, the match 10% slower.
 Rules and their numbers are in `src/match.js` (`docs/match-notes.md`).
 
 ## Run
@@ -53,6 +54,17 @@ If a real module fails to load or is not contract v2, its stub is used, with a c
   anywhere = `tap(null)`. Other taps do nothing.
 - A drag can start before the ball is ours; it starts drawing the moment there is a play.
 
+## Picking the server (`src/main.js`)
+
+- Read from `view.serve` (`state.serve` when match.js puts it there, else `match.view('player').serve`; the guest gets it in the
+  snapshot). Without it, nothing here happens.
+- During our serve the server wears the white outline (`setLit`). While `canPick`, teammates already `used` are dimmed (`FEEL.dim`); the
+  rest stand in `ready` as the rules set them. No marks, rings or words on the court.
+- A tap on a free teammate (the same 62 px reach as a tap-pass) = `tap(id)`, which answers `'pick'`: a short bright double tick and a
+  12 ms buzz; the new server walks to the line (rules). A tap on a used one, or a refused pick: the `nope` sound. A tap on the floor: nothing.
+- The pick closes on this phone once a serve drag starts, even one that is cancelled, as the contract says. The rules close it at the release.
+- The rival's own pick (event `serverPick`, not `auto`) plays the same tick.
+
 ## Loop (`src/main.js`)
 
 - `match.step` always gets 1/120 s. Positions are drawn between the last two steps. A jump of more than 0.8 m in one step
@@ -72,8 +84,11 @@ If a real module fails to load or is not contract v2, its stub is used, with a c
 - One hint line, at most eight words, gone while a finger is down and after the player has done that thing 3 times
   (`localStorage` `spikesquad.learned2`): "Drag, then let go on green", "Drag to a teammate, or over the net", "Drag over the net!",
   "Tap to block!". Hints never stop the game.
+- "Tap a teammate to change server" shows on one serve only: the first serve that offers a pick once the serve hint is learned (so a
+  new player never sees two hints at once). Picking once also retires it (`pickHint`).
 - Serve clock: not serving within `T.serve.auto` (8 s) is a fault, so a thin white strip beside the serve bar runs down, and the bar
-  shakes in the last 3 s.
+  shakes in the last 3 s. It uses `view.serve.left` (the rules give it, in real seconds); without it real seconds on this phone since our serve began,
+  so `T.pace` never stretches it and a new pick (the bar hides while the server walks) never restarts it.
 - Words over a player: "Perfect" (charge 4 spike), "Perfect set", "Block!", "Saved!", "Frozen".
 - Landing circle (`fx.createLanding`, small and white, dashed when out) for every ball over the net. It stays 1.2 s where a ball fell.
   When a player stands within 0.8 m of a circle it gets `covered` and fades: never a circle under a character.
@@ -94,10 +109,14 @@ The host's phone runs the only `match.js`. The guest draws what it receives, tur
 - **Guest drawing.** It draws 50 to 220 ms behind the newest snapshot, as much as the arrival times need (about 60 ms on a quiet line).
   It resolves its own aim with `resolveAim` on its own copy of `view.play`, so the aim never waits for the network. Its releases and
   taps show at once (the queued pass or spike, the stopped serve bar) and are kept until a snapshot says the host has read them.
-- **Inputs.** `{ a: 'release', x, z, at }` and `{ a: 'tap', c: 0..5 | -1, at }`. `v` stays in the guest's own view, which is the view
+- **Inputs.** `{ a: 'release', x, z, at }` and `{ a: 'tap', c: 0..4 | -1, at }` (a pick is an ordinary tap; the host's `tapAs` answers it). `v` stays in the guest's own view, which is the view
   `releaseAs('rival', v)` takes, so the host does not turn it. `c: -1` is a tap anywhere (block or save).
 - **Snapshots** carry the guest's `view('rival')`: ask, the serve bar, and its `play` (charge, hands, contactIn, window, up to three
-  choices with combo, queued, perfect, open spots). Balls carry charge, the pass in flight and the landing with `out`.
+  choices with combo, queued, perfect, open spots) and `sp`, the serve pick (team, server, canPick, the five with `used`, `left`).
+  Balls carry charge, the pass in flight and the landing with `out`. The guest shows its own pick at once and keeps it until the host has
+  read it. `VERSION` 4: an older page is told to reload.
+- **Pace.** The guest carries a picture forward at the rate the host's match time actually ran (match seconds between two pictures over
+  real ms), so a slower match (`T.pace`) or a hit-stop is predicted right; without two pictures it falls back to `timeScale`.
   Inputs carry `at`, the match time the guest was looking at, so the bar is judged as the guest saw it.
 - **Pause.** The host stops the match when the other phone says it went to the background or is silent for 2.5 s. When both are
   back there is a 3-2-1. The countdown travels in the snapshots, so both phones show the same one.
@@ -157,7 +176,7 @@ A real TURN service is still the better answer if many people play.
 
 None for now (owner, 2026-12-17: settle the controls first). Play starts a match; `src/tutorial.js` is not imported and there is no
 "How to play" button. The start screen shows three steps: Drag (toward a teammate, or over the net), Let go (the ball goes there),
-Tap (to block or save).
+Tap (to block or save). The line-up above them shows the five, three over two. The "Let go" picture has no net line (no lines anywhere).
 
 ## Sound and motion (`src/sound.js`, events in `src/main.js`)
 
@@ -174,6 +193,7 @@ All sound is made with WebAudio, no files. Every sound has a motion that says th
 | Block | hard thud | burst, freeze, shake, "Block!" | 18 ms |
 | Drop | dull bounce and a crowd sigh | the player reaches too late (`miss`, rules), the circle stays where it fell | 8-40-8 ms |
 | Point won / lost | crowd roar / two falling notes | scorers cheer (rules), score bumps, small shake | |
+| Server picked | short bright double tick | the new server walks to the line, the outline moves to them | 12 ms |
 
 Vibration uses `navigator.vibrate` where it exists (Android Chrome). iPhone browsers do not have it, so freeze and shake carry the hit there.
 Audio starts at the first touch. The mute button also stops vibration and is remembered (`spikesquad.muted`).
@@ -194,6 +214,20 @@ The Mac was at load 25 to 60 from other work the whole time, so outside touch co
 - After the aim lines were removed (same day): rematch on the direct route (the first serve changes side), and a match to 3 by the in-page player (89 s, 58 touches) and live matches to 1 on
   both routes (direct 118 s, backup 27 s). The landing circle was still the old large yellow one in `src/characters.js` at the time.
 - Console: only the missing `wisp.glb` and `milo.glb`.
+
+## Checked on 2026-12-18, five players (headless Chrome over CDP, 375 x 812, pixel ratio 2)
+
+An in-page player sends real pointer events into the same listeners at a person's pace, and picks a server on most of its serves.
+- **Start screen**: five cards, three over two; the "Let go" picture has no net line.
+- **Bot, two full matches to 7** (6-7 against `normal`, 7-4 against `easy`): 2-1-2 on both sides, the server outlined, used servers
+  greyed while picking, the hint once ("Tap a teammate to change server"), picks sound and the new server walks while their own place stays
+  empty, the 8 s count carries on through a pick (`serve.left`). Taps on a used server: refused (2 of 2). Serve green, white and red.
+- **Live, two Chrome processes**: direct route to 3 plus rematch (2-3, 3-1), backup route to 3 (1-3), direct to 2 plus rematch (2-0, 2-0).
+  Picks by the host and by the guest. Every match ended with the same score on both, the `serverPick` events were the same list on both,
+  and sampled during serves the two phones showed the same server (0 mismatches in 163 samples).
+  A guest pick shows at once on the guest and arrives on the host as `tapAs('rival', id)`.
+- Taps during the 3-2-1 countdown are ignored, picks too (as every input).
+- Console: only the missing `wisp.glb`, and `navigator.vibrate` blocked for synthetic input.
 
 ## Open
 

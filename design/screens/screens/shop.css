@@ -1,0 +1,113 @@
+/* Shop. The shell's page floor; cream cards for things to buy; the club is the one dark panel. */
+.s-shop .section-title .num { min-width: 52px; }
+
+/* ---------- today's offers ---------- */
+.s-shop .offers { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.s-shop .offer { display: flex; flex-direction: column; align-items: center; padding: 0 0 12px; overflow: hidden; text-align: center; }
+.s-shop .offer .stage {
+  position: relative; display: block; width: 100%; height: 156px; overflow: hidden; border-bottom: 2.5px solid var(--ink);
+  background: color-mix(in srgb, var(--c) 70%, #fff);
+}
+.s-shop .offer .disc { position: absolute; left: 50%; top: 26px; width: 120px; height: 120px; margin-left: -60px; border-radius: 50%; background: rgba(255, 255, 255, .35); box-shadow: 0 0 0 14px rgba(255, 255, 255, .16); }
+.s-shop .offer .stage > img { position: absolute; left: 50%; top: 2px; width: 230px; margin-left: -115px; pointer-events: none; transform-origin: 50% 30%; animation: shop-breathe 3.6s ease-in-out infinite; }
+@keyframes shop-breathe { 0%, 100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-3px) scale(1.015); } }
+.s-shop .offer .spin { position: absolute; left: 50%; top: 30px; width: 90px; height: 90px; margin-left: -45px; animation: ss-bob 2.4s ease-in-out infinite; }
+.s-shop .offer .spin .ic { width: 100%; height: 100%; filter: drop-shadow(0 3px 0 rgba(8, 14, 34, .3)); }
+.s-shop .offer .floor { position: absolute; left: 50%; bottom: 26px; width: 66px; height: 10px; margin-left: -33px; border-radius: 50%; background: rgba(20, 32, 61, .22); animation: shop-shadow 2.4s ease-in-out infinite; }
+@keyframes shop-shadow { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(.78); opacity: .7; } }
+.s-shop .offer .orbit { position: absolute; left: 50%; top: 75px; width: 0; height: 0; animation: ss-spin 4.5s linear infinite; }
+.s-shop .offer .orbit i { position: absolute; width: 9px; height: 9px; margin: -4.5px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px var(--ink); }
+.s-shop .offer .orbit i:nth-child(1) { transform: translate(62px, 0); }
+.s-shop .offer .orbit i:nth-child(2) { transform: translate(-31px, 54px) scale(.7); }
+.s-shop .offer .orbit i:nth-child(3) { transform: translate(-31px, -54px) scale(.5); }
+.s-shop .offer .kind { position: absolute; left: 8px; bottom: 8px; height: 22px; font-size: 10px; }
+.s-shop .offer .nm { margin: 10px 8px 10px; }
+.s-shop .offer .price .ic, .s-shop .pack .price .ic { width: 22px; height: 22px; }
+.s-shop .offer.owned .stage { filter: saturate(.9); }
+.s-shop .tag .ic { width: 15px; height: 15px; }
+.s-shop .offer .tag.price { height: 34px; padding: 0 12px; font-size: 13px; }
+
+/* ---------- starter pack ---------- */
+.s-shop .starter { display: grid; grid-template-columns: 128px 1fr; margin-top: 14px; padding: 0; min-height: 198px; overflow: hidden; }
+.s-shop .starter .ribbon {
+  position: absolute; z-index: 2; top: 14px; right: -36px; width: 150px; padding: 6px 0; transform: rotate(35deg); text-align: center;
+  background: var(--sun); color: var(--ink); font: 900 11px/1 var(--body); letter-spacing: .04em; border-block: 2px solid var(--ink);
+}
+.s-shop .st-art { position: relative; overflow: hidden; background: #a9e3fb; border-right: 2.5px solid var(--ink); }
+.s-shop .st-art .halo { position: absolute; left: 50%; top: 50%; width: 260px; height: 260px; translate: -50% -50%; background: repeating-conic-gradient(rgba(255, 255, 255, .45) 0 10deg, transparent 10deg 26deg); animation: ss-spin 18s linear infinite; }
+.s-shop .st-art img { position: absolute; left: 50%; top: 4px; width: 250px; margin-left: -125px; }
+.s-shop .st-body { padding: 14px 14px 14px 14px; display: flex; flex-direction: column; }
+.s-shop .st-body .h2 { margin: 2px 0 10px; }
+.s-shop .st-body ul { display: grid; gap: 7px; margin: 0 0 12px; }
+.s-shop .st-body li { display: flex; align-items: center; gap: 8px; font: 900 16px/1 var(--body); }
+.s-shop .st-body li .ic { width: 26px; height: 26px; }
+.s-shop .st-body li span { color: var(--ink-2); font-weight: 800; font-size: 14px; }
+.s-shop .st-body .buy, .s-shop .st-body .done { margin-top: auto; align-self: flex-start; }
+.s-shop .st-body .buy { min-width: 116px; }
+.s-shop .tag.done { height: 34px; padding: 0 12px; font-size: 13px; }
+
+/* ---------- Squad Club ---------- */
+.s-shop .club { margin-top: 14px; overflow: hidden; }
+.s-shop .club::before { content: ''; position: absolute; right: -54px; top: -54px; width: 180px; height: 180px; border-radius: 50%; border: 20px solid rgba(255, 207, 51, .08); pointer-events: none; }
+.s-shop .club-top { display: flex; align-items: center; gap: 12px; }
+.s-shop .club .crown { width: 56px; height: 56px; display: grid; place-items: center; border-radius: 16px; background: rgba(255, 207, 51, .14); box-shadow: inset 0 0 0 1.5px rgba(255, 207, 51, .3); flex: none; }
+.s-shop .club .crown .ic { width: 40px; height: 40px; animation: ss-bob 3s ease-in-out infinite; }
+.s-shop .club-top .muted { font-size: 13px; margin-top: 3px; }
+.s-shop .perks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 14px 0; }
+.s-shop .perks li { display: grid; grid-template-columns: 30px 1fr; column-gap: 8px; align-items: center; padding: 10px; border-radius: 14px; background: rgba(255, 255, 255, .06); box-shadow: inset 0 0 0 1.5px var(--rim); }
+.s-shop .perks .pi { grid-row: span 2; width: 30px; height: 30px; }
+.s-shop .perks .pi .ic { width: 100%; height: 100%; }
+.s-shop .perks b { font: 400 19px/1 var(--display); color: #fff; }
+.s-shop .perks li > span:last-child { font: 800 12px/1.2 var(--body); color: #c3cfee; }
+.s-shop .club-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.s-shop .club-foot .muted { font-size: 13px; }
+.s-shop .club-foot .btn { min-width: 132px; }
+.s-shop .club.member .crown { background: rgba(255, 207, 51, .3); }
+
+/* ---------- season pass link ---------- */
+.s-shop .passlink { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 14px; padding: 12px 14px; text-align: left; }
+.s-shop .passlink .pi .ic { width: 44px; height: 44px; }
+.s-shop .passlink .t { flex: 1; display: grid; gap: 3px; }
+.s-shop .passlink .muted { font-size: 13px; }
+.s-shop .passlink .go .ic { width: 22px; height: 22px; color: var(--ink-2); }
+
+/* ---------- packs ---------- */
+.s-shop .packs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.s-shop .packs.three { grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.s-shop .pack { display: flex; flex-direction: column; align-items: center; padding: 8px 8px 12px; text-align: center; overflow: visible; }
+.s-shop .pack .ptag { position: absolute; top: -12px; left: 50%; translate: -50% 0; z-index: 2; border: 2px solid var(--ink); white-space: nowrap; height: 22px; font-size: 10px; }
+.s-shop .pack .art { position: relative; display: block; width: 100%; height: 104px; border-radius: 13px; background: #dff4ff; overflow: hidden; box-shadow: inset 0 0 0 2px rgba(20, 32, 61, .08); }
+.s-shop .pack.coin .art { background: var(--sun-l); height: 84px; }
+.s-shop .pack .amt { margin: 8px 0; font: 400 22px/1 var(--display); }
+.s-shop .packs.three .amt { font-size: 18px; }
+.s-shop .packs.three .price { padding: 0 8px 3px; }
+.s-shop .packs.three .price .ic { width: 17px; height: 17px; }
+.s-shop .pack.l3 .art::before { content: ''; position: absolute; left: 50%; top: 58%; width: 220px; height: 220px; translate: -50% -50%; background: repeating-conic-gradient(rgba(63, 196, 255, .26) 0 10deg, transparent 10deg 24deg); animation: ss-spin 12s linear infinite; }
+
+.s-shop .pile, .shop-sheet .pile { position: absolute; inset: 0; }
+.s-shop .pile i, .shop-sheet .pile i { position: absolute; width: calc(46px * var(--s, 1)); height: calc(46px * var(--s, 1)); translate: -50% -50%; rotate: var(--r, 0deg); filter: drop-shadow(0 2px 0 rgba(8, 14, 34, .25)); }
+.s-shop .pile i .ic, .shop-sheet .pile i .ic { width: 100%; height: 100%; }
+.s-shop .pile.gems.l2 i, .s-shop .pile.gems.l3 i { width: calc(38px * var(--s, 1)); height: calc(38px * var(--s, 1)); }
+.s-shop .pile .mound, .shop-sheet .pile .mound { position: absolute; left: 12%; right: 12%; bottom: 6%; height: 22%; border-radius: 50%; background: rgba(22, 136, 201, .18); }
+.s-shop .pile.l3 .mound { left: 4%; right: 4%; height: 26%; }
+.s-shop .pile.coins i { width: 34px; height: 34px; rotate: 0deg; }
+.s-shop .pile .tw, .shop-sheet .pile .tw { position: absolute; width: 14px; height: 14px; translate: -50% -50%; animation: ss-tw 2.2s var(--d, 0s) ease-in-out infinite; }
+.s-shop .pile .tw .ic path, .shop-sheet .pile .tw .ic path { fill: #fff; }
+.s-shop .pile .tw .ic, .shop-sheet .pile .tw .ic { width: 100%; height: 100%; filter: drop-shadow(0 0 3px rgba(63, 196, 255, .9)); }
+.s-shop .pack.is-down .pile.gems i, .s-shop .pack:hover .pile.gems i { animation: shop-jig .45s calc(var(--k) * 25ms) var(--pop); }
+@keyframes shop-jig { 40% { transform: translateY(-7px); } }
+
+.s-shop .fine { margin: 24px 10px 4px; text-align: center; font: 700 12px/1.45 var(--body); color: #9fb0d8; }
+
+/* ---------- confirm sheet ---------- */
+.shop-sheet .art { height: 160px; }
+.shop-sheet .sh-char { position: relative; width: 150px; height: 150px; border-radius: 50%; background: color-mix(in srgb, var(--c) 60%, #fff); overflow: hidden; border: 3px solid var(--ink); }
+.shop-sheet .sh-char img { position: absolute; left: 50%; top: 2px; width: 270px; margin-left: -135px; }
+.shop-sheet .sh-ball, .shop-sheet .sh-crown { width: 120px; height: 120px; animation: ss-bob 2.4s ease-in-out infinite; }
+.shop-sheet .sh-ball .ic, .shop-sheet .sh-crown .ic { width: 100%; height: 100%; }
+.shop-sheet .sh-pile { position: relative; width: 190px; height: 150px; }
+.shop-sheet .sh-pile .pile i { width: calc(50px * var(--s, 1)); height: calc(50px * var(--s, 1)); }
+.shop-sheet .sh-pile .pile.coins i { width: 48px; height: 48px; }
+.shop-sheet .sh-pile .tw { width: 18px; height: 18px; }
+.shop-sheet .price { display: inline-flex; align-items: center; gap: 4px; }
+.shop-sheet .sh-ball img { width: 100%; height: 100%; }

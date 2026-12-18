@@ -43,6 +43,13 @@ No lane commits. The lead commits. Do not switch branches.
 - Event `serverPick { team, charId, auto }` each time the server is set (auto = chosen by the game).
 - `view.play` during a serve is still the server with `touch: 0`.
 - Bots pick with the same call and the same rules.
+- Added by the rules lane (additive, nothing above changes):
+  - `view(team).serve.left`: real seconds left before the 8 s fault (8 until a server first stands ready; a new pick never resets it). Use it for the HUD clock.
+  - `match.state.serve` = `view('player').serve`, like `state.play`. `match.state.pace` = the pace in use. `state.time` is match time (it runs at `pace` x real time).
+  - `state.chars[].role` is `'front' | 'mid' | 'back'`; `pos` is gone. `createMatch({ roles })`: `{ [kind]: role }` for both teams, or `{ player: {...}, rival: {...} }`. Two of a role stand left then right in `ROSTER` order. Anything but two front, one mid, two back falls back to the default.
+  - Order of `options` and of the game's own pick: back right, back left, middle, front right, front left.
+  - `serverPick` comes once at the start of each new serve turn (`auto: true`) and on every accepted pick (`auto: false`); none while the same server keeps serving. A server counts as `used` from the serve's release (or a serve fault).
+  - After a new pick the ball is handed to the new server in a short arc (`balls[0]` moves, it never teleports); the bar and `ask: 'serve'` come back once the new server stands at the serve place.
 
 ## 3. 10% slower
 

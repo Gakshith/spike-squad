@@ -1,0 +1,55 @@
+/* Ways to play: three big cards, characters breaking out of each card's art panel. */
+.s-play .pl-list { display: flex; flex-direction: column; }
+.s-play .pl-card {
+  --tone: var(--blue); --tone-d: var(--blue-d);
+  position: relative; display: grid; grid-template-columns: 118px 1fr; border-radius: var(--r-l); background: var(--paper);
+  border: var(--edge) solid var(--ink); box-shadow: inset 0 -5px 0 var(--paper-2), var(--drop); overflow: visible;
+}
+.s-play .pl-friend { --tone: #1fa34e; --tone-d: var(--green-d); }
+.s-play .pl-train { --tone: #6b78a6; --tone-d: #47527a; }
+
+/* the art panel: the mode's colour, a court line, characters standing up out of it */
+.s-play .pl-art {
+  position: relative; border-radius: calc(var(--r-l) - 3px) 0 0 calc(var(--r-l) - 3px); background: var(--tone);
+  box-shadow: inset -3px 0 0 rgba(0, 0, 0, .12), inset 0 -5px 0 var(--tone-d); min-height: 176px; overflow: visible;
+}
+.s-play .pl-art { clip-path: inset(-90px -30px 0 0 round 0 0 0 19px); }
+.s-play .pl-art::after { /* sun-rays: a few soft wedges behind the characters */
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: .18;
+  background: repeating-conic-gradient(from 0deg at 50% 100%, #fff 0deg 8deg, transparent 8deg 22deg);
+}
+.s-play .pl-bust { position: absolute; bottom: -6px; width: 128px; height: 128px; object-fit: contain; filter: drop-shadow(0 4px 0 rgba(6, 12, 34, .3)); z-index: 1; }
+.s-play .pl-bust.b1 { left: -18px; z-index: 2; }
+.s-play .pl-bust.b2 { left: 22px; bottom: 26px; width: 112px; height: 112px; }
+.s-play .pl-train .pl-bust.b1 { left: -10px; width: 136px; height: 136px; }
+.s-play .pl-bot { position: absolute; right: 4px; bottom: 26px; z-index: 3; transform: rotate(8deg); filter: drop-shadow(0 3px 0 rgba(6, 12, 34, .35)); animation: pl-bob 2.4s ease-in-out infinite; }
+@keyframes pl-bob { 50% { translate: 0 -6px; } }
+.s-play .pl-list { gap: 30px; padding-top: 34px; }
+.s-play .pl-chip {
+  position: absolute; left: 8px; right: 8px; bottom: 10px; z-index: 4; display: flex; align-items: center; justify-content: center; gap: 4px; height: 26px;
+  border-radius: 9px; background: var(--paper); color: var(--ink); border: 2px solid var(--ink); font: 400 13.5px/1 var(--display);
+}
+.s-play .pl-chip b { font-weight: 400; }
+.s-play .pl-chip-dark { background: rgba(6, 12, 34, .55); color: #fff; border-color: transparent; }
+
+.s-play .pl-body { padding: 14px 14px 14px 14px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.s-play .pl-body .h2 { font-size: 26px; }
+.s-play .pl-body p { font-size: 14px; line-height: 1.3; margin-bottom: 6px; }
+.s-play .pl-foot { display: flex; align-items: center; gap: 8px; margin-top: auto; }
+.s-play .pl-foot .btn-sun { margin-left: auto; min-width: 118px; }
+.s-play .pl-lg { font-size: 14px; color: var(--ink); flex-direction: column; align-items: flex-start; gap: 2px; }
+.s-play .pl-lg .ic-shield { width: 26px; height: 26px; }
+.s-play .pl-faces { display: flex; align-items: center; margin-right: auto; }
+.s-play .pl-faces .portrait { --size: 32px; border-radius: 50%; margin-right: -9px; border-width: 2px; box-shadow: none; }
+.s-play .pl-faces small { margin-left: 14px; font: 800 12px/1.1 var(--body); color: var(--green-d); }
+.s-play .pl-friend .pl-foot { flex-wrap: wrap; }
+.s-play .pl-friend .pl-faces { width: 100%; margin-bottom: 4px; }
+.s-play .pl-friend .btn-blue { flex: 1; }
+.s-play .pl-level { background: var(--paper-2); box-shadow: none; margin: 2px 0 8px; }
+.s-play .pl-level .tab { color: var(--ink-2); min-height: 36px; font-size: 15px; }
+
+.s-play .pl-event { display: flex; align-items: center; gap: 12px; text-align: left; width: 100%; padding: 12px 14px; }
+.s-play .pl-event span { flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.s-play .pl-event b { font: 400 19px/1 var(--display); font-weight: 400; }
+.s-play .pl-event small { font: 700 13px/1.2 var(--body); color: #c3cfee; }
+.s-play .pl-event .ic-chevron { color: #9fb0d8; }

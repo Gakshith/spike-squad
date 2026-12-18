@@ -5,7 +5,7 @@
 import { ROSTER, resolveAim } from './match.js';
 import { createRelay, isSecret, newSecret, randomText, relayPossible } from './relay.js';
 
-const VERSION = 3;                       // raise it when messages change: an old page is then told to reload
+const VERSION = 4;                       // raise it when messages change: an old page is then told to reload
 const ID = 'spike-squad-live-';          // the broker is shared with the whole world
 const LETTERS = 'BCDFGHJKMNPRTVWXZ';    // no vowels (no words), nothing that looks like something else
 const N = {
@@ -273,7 +273,7 @@ const STATUS = ['idle', 'onit', 'next', 'serve', 'frozen', 'block'];
 const COMBO_IDS = ['steam', 'meteor', 'phantom'];
 const KINDS = ROSTER.map((r) => r.id), HALF = KINDS.length;
 const COMBOS = { steam: 'Steam Blast', meteor: 'Meteor', phantom: 'Phantom Twins' };
-// characters travel as 0..11: the host's six, then the guest's six
+// characters travel as 0..2N-1: the host's team, then the guest's (N = ROSTER.length, five)
 const hostId = (i) => (i < HALF ? 'p-' : 'r-') + KINDS[i % HALF];
 const guestId = (i) => (i < HALF ? 'r-' : 'p-') + KINDS[i % HALF];
 const indexOfHostId = (id) => (id ? KINDS.indexOf(id.slice(2)) + (id[0] === 'p' ? 0 : HALF) : -1);
@@ -324,6 +324,9 @@ export function createHostFeed(room, getMatch) {
         p.perfect ? 1 : 0, (p.open || []).slice(0, 2).map((o) => [cm(o.x), cm(o.z)])] : 0,
       r: b ? [0, indexOfHostId(b.charId), cm(b.marker * 10), cm(b.white[0] * 10), cm(b.white[1] * 10), cm(b.green[0] * 10), cm(b.green[1] * 10), b.stopped ? 1 : 0] : 0,
       v: v.save ? Math.round(v.save.left * 1000) : -1,
+      // who serves, and while the guest picks, who it may pick (docs/five-players.md)
+      sp: !v.serve ? 0 : [v.serve.team === 'player' ? 0 : 1, indexOfHostId(v.serve.charId), v.serve.canPick ? 1 : 0,
+        (v.serve.options || []).slice(0, HALF).map((o) => [indexOfHostId(o.charId), o.used ? 1 : 0]), Number.isFinite(v.serve.left) ? Math.round(v.serve.left * 1000) : -1],
     };
   }
   return {
@@ -366,7 +369,7 @@ const EVENTS = {
   pop: spot3, net: spot3, bounce: spot3,
   land: (e) => ({ ...spot(e), team: swapTeam(e.team) }),
   saveStart: (e) => ({ team: e.team === undefined ? 'rival' : swapTeam(e.team) }),
-  rotate: (e) => ({ team: swapTeam(e.team) }),
+  serverPick: (e) => ({ team: swapTeam(e.team), charId: swapId(e.charId), auto: e.auto === true }),
   point: (e) => ({ team: swapTeam(e.team), reason: oneOf(e.reason, ['land', 'out', 'net', 'touches', 'drop', 'block']) }),
   matchEnd: (e) => ({ winner: swapTeam(e.winner) }),
 };
@@ -395,6 +398,8 @@ function readSnapshot(m) {
     bar: m.r === 0 ? null : (([kind, c, marker, w0, w1, g0, g1, stopped]) => ({ kind: (int(kind, 0, 0), 'serve'), charId: guestId(int(c, 0, HALF * 2 - 1)), marker: part(marker),
       white: [part(w0), part(w1)], green: [part(g0), part(g1)], stopped: stopped === 1 }))(list(m.r, 8)),
     save: m.v === -1 ? null : { left: num(m.v, 0, 5000) / 1000 },
+    serve: !m.sp ? null : (([team, c, canPick, options, left]) => ({ team: int(team, 0, 1) ? 'player' : 'rival', charId: who(c), canPick: canPick === 1,
+      options: list(options, 0, HALF).map((o) => (list(o, 2), { charId: who(o[0]), used: o[1] === 1 })), left: int(left, -1, 60000) < 0 ? null : left / 1000 }))(list(m.sp, 5)),
   };
 }
 
@@ -402,8 +407,8 @@ function readSnapshot(m) {
 export function createRemoteMatch(room, first) {
   const state = {
     phase: 'menu', score: { player: 0, rival: 0 }, serving: 'rival', timeScale: 1, time: 0,
-    chars: [...first.state.chars].map((c) => ({ id: c.id, kind: c.kind, team: c.team, pos: c.pos, x: c.x, y: 0, z: c.z, yaw: c.yaw, mode: 'idle', modeSeq: 0, modeDur: 0, frozen: 0, status: 'idle' })),
-    balls: [], play: null, bar: null, save: null, ask: null,
+    chars: [...first.state.chars].map((c) => ({ id: c.id, kind: c.kind, team: c.team, role: c.role, x: c.x, y: 0, z: c.z, yaw: c.yaw, mode: 'idle', modeSeq: 0, modeDur: 0, frozen: 0, status: 'idle' })),
+    balls: [], play: null, bar: null, save: null, ask: null, serve: null,
   };
   const byId = new Map(state.chars.map((c) => [c.id, c]));
   let snaps = [], queue = [], clock = null, offsets = [], seq = 0, shown = null, hold = 0, pending = [], matchNo = -1, delay = 90, gap = N.snapEvery, before = null, drawn = 0;
@@ -443,7 +448,9 @@ export function createRemoteMatch(room, first) {
   // What picture `a` looks like `late` seconds later, from its own speeds and the picture before it.
   function ahead(a, late) {
     const moving = !a.hold && (a.phase === 'rally' || a.phase === 'serve');
-    const t = moving ? late * a.timeScale : 0, p = before && before.n === a.n && a.t - before.t > 0.03 && a.t - before.t < 0.4 ? before : null, h = p ? a.t - p.t : 1;
+    const q = before && before.n === a.n && a.w - before.w > 20 && a.w - before.w < 400 ? (a.t - before.t) / ((a.w - before.w) / 1000) : null;
+    const rate = q != null && q >= 0 && q < 1.3 ? q : a.timeScale;          // match seconds per real second, as the host ran them
+    const t = moving ? late * rate : 0, p = before && before.n === a.n && a.t - before.t > 0.03 && a.t - before.t < 0.4 ? before : null, h = p ? a.t - p.t : 1;
     if (!t) return a;
     const chars = a.chars.map((c, i) => {
       const o = p && p.chars[i], vx = o ? (c.x - o.x) / h : 0, vz = o ? (c.z - o.z) / h : 0, v = Math.hypot(vx, vz), s = Math.min(t, 0.2);
@@ -498,6 +505,7 @@ export function createRemoteMatch(room, first) {
     const ab = a.bar, bb = b && b.bar;
     state.bar = ab && { ...ab, marker: bb && bb.charId === ab.charId && bb.kind === ab.kind && !ab.stopped && !bb.stopped ? mix(ab.marker, bb.marker, k) : ab.marker };
     state.save = a.save && { ...a.save };
+    state.serve = a.serve && { ...a.serve, options: a.serve.options.map((o) => ({ ...o })) };
     hold = a.hold;
     pending = pending.filter((p) => p.s > a.ack && now() - p.at < 2500);   // the host has seen it: its picture counts again
     for (const p of pending) p.apply();
@@ -557,7 +565,12 @@ export function createRemoteMatch(room, first) {
         input('tap', { c: -1 }, () => { if (was === 'save') { s.save = null; if (s.ask === 'save') s.ask = null; } });
         return was;
       }
-      const c = byId.get(charId);
+      const c = byId.get(charId), sv = s.serve;
+      if (c && c.team === 'player' && sv && sv.team === 'player' && sv.canPick) {   // picking the server: shown at once, the host decides
+        if (sv.charId === charId || !sv.options.some((o) => o.charId === charId && !o.used)) return 'idle';
+        input('tap', { c: KINDS.indexOf(c.kind) }, () => { if (s.serve && s.serve.team === 'player' && s.serve.canPick) s.serve.charId = charId; });
+        return 'pick';
+      }
       if (!c || c.team !== 'player' || s.ask !== 'aim' || !p || !(p.choices || []).some((h) => h.charId === charId)) return 'idle';
       const who = p.charId;
       input('tap', { c: KINDS.indexOf(c.kind) }, () => { if (s.play && s.play.charId === who) s.play.queued = { kind: 'pass', targetId: charId }; });

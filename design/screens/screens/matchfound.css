@@ -1,0 +1,84 @@
+/* Match found: a dark stage with slow light rays; searching, then two slanted team bands and a VS slam. */
+.s-matchfound { padding: 0 !important; overflow: hidden; background: var(--night); color: #fff; }
+.s-matchfound .mf-rays {
+  position: absolute; left: 50%; top: 42%; width: 1400px; height: 1400px; margin: -700px 0 0 -700px; pointer-events: none; opacity: .5;
+  background: repeating-conic-gradient(from 0deg, rgba(47, 111, 224, .38) 0deg 9deg, transparent 9deg 24deg);
+  animation: mf-spin 40s linear infinite; will-change: transform;
+}
+.s-matchfound .mf-rays::after { content: ''; position: absolute; inset: 0; background: radial-gradient(closest-side, transparent 8%, var(--night) 62%); }
+@keyframes mf-spin { to { transform: rotate(360deg); } }
+
+/* ---------- searching ---------- */
+.s-matchfound .mf-search {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; text-align: center;
+  padding: calc(var(--safe-t) + 48px) 20px calc(var(--safe-b) + 26px);
+}
+.s-matchfound .mf-mode { margin-bottom: 26px; }
+.s-matchfound .mf-ballwrap { position: relative; width: 170px; height: 190px; display: grid; place-items: center; margin-bottom: 18px; }
+.s-matchfound .mf-ball { position: relative; z-index: 2; width: 112px; height: 112px; animation: mf-bounce 1.1s cubic-bezier(.45, 0, .55, 1) infinite; transform-origin: 50% 100%; }
+.s-matchfound .mf-ballsvg { width: 100%; height: 100%; animation: mf-roll 1.1s linear infinite; filter: drop-shadow(0 5px 0 rgba(6, 12, 34, .4)); }
+.s-matchfound .mf-shadow { position: absolute; bottom: 8px; left: 50%; width: 90px; height: 16px; margin-left: -45px; border-radius: 50%; background: rgba(0, 0, 0, .45); animation: mf-shad 1.1s cubic-bezier(.45, 0, .55, 1) infinite; }
+.s-matchfound .mf-pulse { position: absolute; left: 50%; top: 50%; width: 150px; height: 150px; margin: -85px 0 0 -75px; border-radius: 50%; border: 4px solid var(--blue); opacity: 0; animation: mf-pulse 2.2s var(--out) infinite; }
+.s-matchfound .mf-pulse.p2 { animation-delay: 1.1s; }
+@keyframes mf-bounce { 0%, 100% { transform: translateY(-58px) scale(1); } 46% { transform: translateY(0) scale(1); } 50% { transform: translateY(4px) scale(1.12, .84); } 56% { transform: translateY(-4px) scale(.96, 1.04); } }
+@keyframes mf-roll { to { transform: rotate(360deg); } }
+@keyframes mf-shad { 0%, 100% { transform: scale(.55); opacity: .5; } 50% { transform: scale(1.05); opacity: 1; } }
+@keyframes mf-pulse { 0% { transform: scale(.5); opacity: .9; } 100% { transform: scale(1.8); opacity: 0; } }
+.s-matchfound .mf-title { font-size: 38px; }
+.s-matchfound .mf-sub { margin-top: 10px; font-size: 16px; color: #c3cfee; }
+.s-matchfound .mf-sub b { color: #fff; font-family: var(--display); font-weight: 400; font-size: 18px; }
+.s-matchfound .mf-squad { display: flex; gap: 6px; margin-top: 34px; }
+.s-matchfound .mf-squad .portrait { --size: 56px; }
+.s-matchfound .mf-tip { margin-top: auto; max-width: 300px; font-size: 14.5px; line-height: 1.35; color: #c3cfee; font-weight: 700; }
+.s-matchfound .mf-tip b { display: inline-block; margin-right: 4px; padding: 2px 7px; border-radius: 6px; background: var(--sun); color: var(--ink); font: 400 13px/1.2 var(--display); }
+.s-matchfound .mf-cancel { margin-top: 18px; min-width: 200px; }
+
+/* ---------- versus ---------- */
+.s-matchfound .mf-vs { position: absolute; inset: 0; }
+.s-matchfound .mf-band { position: absolute; left: -30px; right: -30px; transform: skewY(-7deg); overflow: hidden; }
+.s-matchfound .mf-band > * { transform: skewY(7deg); }
+.s-matchfound .mf-band.riv {
+  top: -90px; height: calc(50% + 86px); background: var(--coral); display: flex; flex-direction: column; justify-content: flex-end;
+  box-shadow: inset 0 -8px 0 var(--coral-d); padding: 0 44px 16px;
+}
+.s-matchfound .mf-band.you {
+  bottom: -90px; height: calc(50% + 86px); background: var(--blue); display: flex; flex-direction: column; justify-content: flex-start;
+  box-shadow: inset 0 8px 0 var(--blue-d); padding: 18px 44px 0;
+}
+/* faint team stripes on each band */
+.s-matchfound .mf-band::before { content: ''; position: absolute; inset: 0; opacity: .14; pointer-events: none;
+  background: repeating-linear-gradient(90deg, #fff 0 18px, transparent 18px 52px); transform: none; }
+.s-matchfound .mf-who { position: relative; z-index: 3; }
+.s-matchfound .riv .mf-who { order: -1; margin-bottom: auto; padding-top: calc(var(--safe-t) + 110px); text-align: right; }
+.s-matchfound .you .mf-who { margin-top: auto; padding-bottom: calc(var(--safe-b) + 120px); }
+.s-matchfound .mf-name { font: 400 34px/1 var(--display); color: #fff; paint-order: stroke fill; -webkit-text-stroke: 6px var(--ink); text-shadow: 0 4px 0 var(--ink); }
+.s-matchfound .mf-meta { display: flex; align-items: center; gap: 6px; margin-top: 6px; font: 400 20px/1 var(--display); text-shadow: 0 2px 0 var(--ink); }
+.s-matchfound .riv .mf-meta { justify-content: flex-end; }
+.s-matchfound .mf-meta .league .ic-shield { width: 26px; height: 26px; }
+.s-matchfound .mf-fire { display: inline-flex; align-items: center; gap: 2px; margin-left: 6px; padding: 2px 8px 3px 4px; border-radius: 9px; background: var(--ink); color: #ffb067; font-size: 16px; }
+.s-matchfound .mf-tag { display: inline-flex; align-items: center; gap: 5px; margin-bottom: 8px; padding: 5px 10px 6px; border-radius: 10px; background: var(--ink); color: #fff; font: 400 15px/1 var(--display); }
+
+.s-matchfound .mf-team { position: relative; z-index: 2; display: flex; justify-content: center; align-items: flex-end; height: 214px; }
+.s-matchfound .mf-fig { position: relative; margin: 0 -26px; flex: none; }
+.s-matchfound .mf-fig img { display: block; height: 100%; width: auto; filter: drop-shadow(0 6px 0 rgba(6, 12, 34, .35)); }
+.s-matchfound .mf-fig.f0, .s-matchfound .mf-fig.f4 { height: 150px; z-index: 1; }
+.s-matchfound .mf-fig.f1, .s-matchfound .mf-fig.f3 { height: 178px; z-index: 2; }
+.s-matchfound .mf-fig.f2 { height: 210px; z-index: 3; }
+.s-matchfound .mf-fig figcaption { display: none; }
+.s-matchfound .riv .mf-fig img { transform: scaleX(-1); } /* the rival team faces yours */
+
+/* ---------- centre: VS and the countdown ---------- */
+.s-matchfound .mf-count { z-index: 6; }
+.s-matchfound .mf-center { position: absolute; left: 0; right: 0; top: 50%; z-index: 5; display: flex; justify-content: center; pointer-events: none; }
+.s-matchfound .mf-badge {
+  pointer-events: auto; cursor: pointer; display: grid; place-items: center; width: 108px; height: 108px; margin-top: -54px; border-radius: 50%;
+  background: var(--sun); border: 4px solid var(--ink); box-shadow: inset 0 -8px 0 var(--sun-d), inset 0 4px 0 rgba(255, 255, 255, .5), 0 6px 0 rgba(6, 12, 34, .45);
+}
+.s-matchfound .mf-badge span { font: 400 50px/1 var(--display); color: #fff; paint-order: stroke fill; -webkit-text-stroke: 7px var(--ink); text-shadow: 0 4px 0 var(--ink); margin-top: -4px; transform: rotate(-6deg); }
+.s-matchfound .mf-count {
+  position: absolute; right: 18px; bottom: calc(var(--safe-b) + 30px); display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 14px 10px;
+  border-radius: 16px; background: var(--ink); opacity: 0; transform: translateY(10px); transition: opacity .25s, transform .35s var(--pop);
+}
+.s-matchfound .mf-count.on { opacity: 1; transform: none; }
+.s-matchfound .mf-count small { font: 900 10.5px/1 var(--body); letter-spacing: .08em; text-transform: uppercase; color: #b7c6ec; }
+.s-matchfound .mf-count b { font: 400 34px/1 var(--display); color: var(--sun); font-weight: 400; min-width: 60px; text-align: center; }

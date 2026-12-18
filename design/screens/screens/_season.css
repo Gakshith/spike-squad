@@ -1,0 +1,108 @@
+/* Shared parts for the season lane's five pages, on top of the shell's ui.css (buttons, cards, tags,
+   progress bars come from there). Loaded once by _season.js; every rule is scoped to those five screens. */
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .ic { overflow: visible; }
+
+/* entrance: rise once, staggered (enter() in _season.js restarts it on every visit) */
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) [data-in] { opacity: 0; }
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) [data-in].in {
+  animation: ss-rise .6s var(--out) both; animation-delay: calc(var(--i, 0) * 55ms + 60ms);
+}
+@keyframes ss-rise { from { opacity: 0; transform: translateY(22px) scale(.97); } to { opacity: 1; transform: none; } }
+
+/* section heading on the page floor */
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .section-title .h2 { text-shadow: 0 3px 0 var(--ink); }
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .section-title .eyebrow { display: inline-flex; align-items: center; gap: 5px; }
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .section-title .eyebrow .ic { width: 15px; height: 15px; }
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .section-title:first-child { margin-top: 6px; }
+
+/* prize art */
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .pz { position: relative; display: grid; place-items: center; width: var(--s, 56px); height: var(--s, 56px); flex: none; }
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .pz .ic { width: 100%; height: 100%; }
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .pz-s { --s: 36px; }
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .pz-m { --s: 56px; }
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .pz-l { --s: 84px; }
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .pz-xl { --s: 132px; }
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .pz > i { position: absolute; width: 74%; height: 74%; filter: drop-shadow(0 2px 0 rgba(8, 14, 34, .3)); }
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .pz > i:only-child { width: 90%; height: 90%; }
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .pz > i:nth-child(1):not(:only-child) { transform: translate(-14%, 10%); }
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .pz > i:nth-child(2) { transform: translate(16%, 12%); }
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .pz > i:nth-child(3) { transform: translate(0, -14%) scale(1.05); }
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .pz-ball .ic, :is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .pz-frame .ic,
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .pz-bag .ic { width: 88%; height: 88%; filter: drop-shadow(0 2px 0 rgba(8, 14, 34, .3)); }
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .pz-outfit > img {
+  width: 100%; height: 100%; object-fit: cover; object-position: 50% 10%; border-radius: 30%;
+  background: color-mix(in srgb, var(--c) 55%, #fff); border: 2.5px solid var(--ink);
+}
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .pz-outfit > .ic { position: absolute; right: -10%; bottom: -8%; width: 48%; height: 48%; filter: drop-shadow(0 2px 0 rgba(8, 14, 34, .3)); }
+
+/* turning light rays behind a prize you can take now */
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .ss-rays {
+  position: absolute; left: 50%; top: 50%; width: 170%; aspect-ratio: 1; translate: -50% -50%; pointer-events: none;
+  background: repeating-conic-gradient(from 0deg, rgba(255, 207, 51, .6) 0 11deg, transparent 11deg 30deg);
+  -webkit-mask: radial-gradient(circle, #000 16%, transparent 68%); mask: radial-gradient(circle, #000 16%, transparent 68%);
+  animation: ss-spin 9s linear infinite;
+}
+@keyframes ss-spin { to { rotate: 360deg; } }
+@keyframes ss-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+@keyframes ss-pop { 0% { transform: scale(.4); opacity: 0; } 60% { transform: scale(1.12); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes ss-tw { 0%, 100% { transform: scale(0) rotate(0); opacity: 0; } 40% { transform: scale(1) rotate(45deg); opacity: 1; } 70% { transform: scale(.2) rotate(90deg); opacity: 0; } }
+
+/* the prize moment (appended to #overlay-level: the phone) */
+.ss-reveal {
+  position: absolute; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  background: rgba(6, 12, 34, .84); opacity: 0; transition: opacity .25s; touch-action: none; pointer-events: auto;
+}
+.ss-reveal.on { opacity: 1; }
+.ss-reveal.off { opacity: 0; transition-delay: .15s; }
+.ss-reveal .ss-rv-glow { position: absolute; left: 50%; top: 46%; width: 360px; height: 360px; translate: -50% -50%; pointer-events: none; }
+.ss-reveal .ss-rays {
+  position: absolute; left: 50%; top: 50%; width: 100%; aspect-ratio: 1; translate: -50% -50%;
+  background: repeating-conic-gradient(from 0deg, rgba(255, 207, 51, .55) 0 11deg, transparent 11deg 30deg);
+  -webkit-mask: radial-gradient(circle, #000 16%, transparent 68%); mask: radial-gradient(circle, #000 16%, transparent 68%);
+  animation: ss-spin 14s linear infinite;
+}
+.ss-reveal .ss-rv-t { position: relative; font: 400 34px/1 var(--display); opacity: 0; }
+.ss-reveal.on .ss-rv-t { animation: ss-rise .5s .1s var(--out) both; }
+.ss-reveal .ss-rv-art { position: relative; display: flex; flex-wrap: wrap; justify-content: center; gap: 16px 20px; max-width: 350px; min-height: 160px; align-items: center; }
+.ss-reveal .ss-rv-item { display: flex; flex-direction: column; align-items: center; gap: 8px; opacity: 0; }
+.ss-reveal.on .ss-rv-item { animation: ss-drop .7s calc(.22s + var(--k) * .12s) var(--pop) both; }
+.ss-reveal .ss-rv-item b { font: 400 21px/1 var(--display); }
+.ss-reveal .ss-rv-item.away { animation: none; transition: transform .45s var(--in), opacity .45s; transform: translateY(-260px) scale(.3); opacity: 0; }
+@keyframes ss-drop { 0% { opacity: 0; transform: translateY(-120px) scale(.5) rotate(-12deg); } 55% { opacity: 1; transform: translateY(8px) scale(1.12) rotate(3deg); } 100% { opacity: 1; transform: none; } }
+.ss-reveal .ss-rv-sub { position: relative; max-width: 290px; text-align: center; font: 800 15px/1.4 var(--body); color: #c3cfee; }
+.ss-reveal .ss-rv-go { margin-top: 12px; min-width: 200px; opacity: 0; }
+.ss-reveal.on .ss-rv-go { animation: ss-pop .45s .75s var(--pop) both; }
+/* the prize art also lives outside the screen here */
+.ss-reveal .pz { position: relative; display: grid; place-items: center; width: var(--s, 56px); height: var(--s, 56px); }
+.ss-reveal .pz-l { --s: 84px; } .ss-reveal .pz-xl { --s: 132px; }
+.ss-reveal .pz .ic { width: 100%; height: 100%; }
+.ss-reveal .pz > i { position: absolute; width: 74%; height: 74%; filter: drop-shadow(0 3px 0 rgba(0, 0, 0, .35)); }
+.ss-reveal .pz > i:only-child { width: 90%; height: 90%; }
+.ss-reveal .pz > i:nth-child(1):not(:only-child) { transform: translate(-14%, 10%); }
+.ss-reveal .pz > i:nth-child(2) { transform: translate(16%, 12%); }
+.ss-reveal .pz > i:nth-child(3) { transform: translate(0, -14%) scale(1.05); }
+.ss-reveal .pz-outfit > img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 10%; border-radius: 30%; background: color-mix(in srgb, var(--c) 55%, #fff); border: 3px solid var(--ink); }
+.ss-reveal .pz-outfit > .ic { position: absolute; right: -10%; bottom: -8%; width: 48%; height: 48%; }
+
+/* sheet content (rendered into the shell's .sheet, outside the screen) */
+.ss-sheet { text-align: center; }
+.ss-sheet .art { position: relative; display: grid; place-items: center; height: 150px; margin: 0 0 8px; }
+.ss-sheet .h2 { margin: 0 0 6px; }
+.ss-sheet .lead { margin: 0 auto 14px; max-width: 300px; font: 700 15px/1.4 var(--body); color: var(--ink-2); }
+.ss-sheet .sl { display: grid; gap: 8px; justify-items: center; margin: 4px 0 16px; font: 800 15px/1.3 var(--body); }
+.ss-sheet .sl li { display: flex; align-items: center; gap: 8px; }
+.ss-sheet .sl .ic { width: 26px; height: 26px; }
+.ss-sheet .row2 { display: flex; gap: 10px; }
+.ss-sheet .row2 > :first-child { flex: .7; }
+.ss-sheet .row2 > :last-child { flex: 1; }
+.ss-sheet .fine { margin-top: 12px; font: 700 12px/1.35 var(--body); color: var(--ink-2); }
+.ss-sheet .ic { overflow: visible; }
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) [data-in] { opacity: 1; }
+}
+
+/* a spinning ball: the skin turns, the light stays */
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .ball-spin { position: relative; display: block; }
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .ball-spin img { position: absolute; inset: 0; width: 100%; height: 100%; }
+:is(.s-shop, .s-season, .s-pass, .s-trophyroad, .s-rewards) .ball-spin .sk { animation: ss-spin 6s linear infinite; }

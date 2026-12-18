@@ -59,9 +59,14 @@ export function createHud({ kinds, portrait, hints = true }) {
 
   // ---- one line, at most eight words, that says what to do now. It never stops the game.
   const known = (k) => (learned[k] || 0) >= LEARNED_AFTER;
-  function hintFor(s) {
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(learned)); } catch { /* storage blocked */ } };
+  // The pick hint shows once, on the first serve that offers a pick after the serve itself is learned: never two lines.
+  let pickHintOn = false;
+  function hintFor(s, pick) {
     if (!hints) return '';
     if (s.ask === 'serve' && !known('serve')) return '<b>Drag</b>, then let go on green';
+    if (pick && !learned.pickHint) { pickHintOn = true; return '<b>Tap</b> a teammate to change server'; }
+    if (pickHintOn && !pick) { pickHintOn = false; learned.pickHint = 1; save(); }
     if (s.ask === 'aim' && s.play && !s.play.queued) {
       if (s.play.touch < 3 && !known('pass')) return '<b>Drag</b> to a teammate, or over the net';
       if (!known('spike')) return '<b>Drag</b> over the net!';
@@ -72,7 +77,7 @@ export function createHud({ kinds, portrait, hints = true }) {
 
   // ---- every frame. place(charId) gives { x, y, h }: feet on screen and height in pixels
   let barSide = 1;
-  function update(s, place, { dragging = false, serveLeft = null } = {}) {
+  function update(s, place, { dragging = false, serveLeft = null, pick = false } = {}) {
     if (changed('serving', s.serving)) for (const t of ['you', 'riv']) el.topbar.querySelector('.' + t).classList.toggle('serving', (s.serving === 'player') === (t === 'you'));
     const b = s.bar && s.bar.kind === 'serve' ? s.bar : null, mine = b && s.chars.some((c) => c.id === b.charId && c.team === 'player') && hints;
     if (mine) {
@@ -90,7 +95,7 @@ export function createHud({ kinds, portrait, hints = true }) {
       if (changed('barCls', cls)) el.bar.className = cls;
     } else { if (changed('barCls', 'bar')) el.bar.className = 'bar'; last.delete('bar'); }
 
-    const h = dragging ? '' : hintFor(s);
+    const h = dragging ? '' : hintFor(s, pick);
     if (changed('hint', h)) { if (h) el.hint.innerHTML = h; el.hint.classList.toggle('on', !!h); }
     const save = s.ask === 'save' && hints;
     if (changed('save', save)) el.saveFx.classList.toggle('on', save);
@@ -114,7 +119,8 @@ export function createHud({ kinds, portrait, hints = true }) {
     learn(what) {
       if (known(what)) return;
       learned[what] = (learned[what] || 0) + 1;
-      try { localStorage.setItem(KEY, JSON.stringify(learned)); } catch { /* storage blocked */ }
+      if (what === 'pick') learned.pickHint = 1;
+      save();
     },
     power(kindId) { const k = kindOf(kindId); if (k) toast('power', k.power, { accent: k.accent }); },
     combo(name, ids) { toast('combo', name, { imgs: ids, accent: 0xffffff }); },

@@ -1,0 +1,82 @@
+/* Leaderboard. Built on ui.css (.tabs, .row, .row.is-me, .tag, .league); the podium and the pinned row live here. */
+
+/* the friend picture (same as friends.css; each page's CSS loads on its own) */
+.s-leaderboard .sf-pic { position: relative; display: block; width: var(--size); height: var(--size); flex: none; }
+.s-leaderboard .sf-disc { position: absolute; inset: 0; border-radius: 50%; background: color-mix(in srgb, var(--accent) 55%, #fff); border: 2.5px solid var(--ink);
+  box-shadow: inset 0 -5px 0 color-mix(in srgb, var(--accent) 70%, #000 14%); }
+.s-leaderboard .sf-head-pop { position: absolute; left: -10%; right: -10%; bottom: 2.5px; height: 140%;
+  -webkit-mask: linear-gradient(#000 0 calc(100% - var(--size) / 2), transparent 0), radial-gradient(circle calc(var(--size) / 2 - 2.5px) at 50% calc(100% - var(--size) / 2 + 2.5px), #000 99%, transparent);
+  mask: linear-gradient(#000 0 calc(100% - var(--size) / 2), transparent 0), radial-gradient(circle calc(var(--size) / 2 - 2.5px) at 50% calc(100% - var(--size) / 2 + 2.5px), #000 99%, transparent); }
+.s-leaderboard .sf-head-pop img { position: absolute; left: 50%; bottom: -34%; width: 134%; margin-left: -67%; max-width: none; }
+.s-leaderboard .league .ic-shield { width: 16px; height: 16px; }
+
+/* ---------- tabs with a sliding plate ---------- */
+.s-leaderboard .lb-tabs { position: relative; }
+.s-leaderboard .lb-tabs .tab { position: relative; z-index: 1; border: 2px solid transparent; }
+.s-leaderboard .lb-tabs .tab.is-on { background: none; border-color: transparent; box-shadow: none; }
+.s-leaderboard .lb-pill { position: absolute; left: 4px; top: 4px; bottom: 4px; width: calc((100% - 16px) / 3); border-radius: 12px; background: var(--paper); border: 2px solid var(--ink);
+  box-shadow: inset 0 -3px 0 var(--paper-lip); transform: translateX(calc(var(--tabi, 0) * (100% + 4px))); transition: transform .45s var(--pop); }
+.s-leaderboard .lb-note { text-align: center; font-size: 13px; margin: 12px 0 0; }
+
+/* ---------- podium ---------- */
+.s-leaderboard .lb-podium { display: grid; grid-template-columns: 1fr 1.14fr 1fr; align-items: end; gap: 6px; margin: 8px 0 16px; }
+.s-leaderboard .lb-pod { position: relative; display: flex; flex-direction: column; align-items: center; min-width: 0; }
+.s-leaderboard .lb-fig { position: relative; z-index: 2; width: 118%; margin-bottom: -16px; display: block; }
+.s-leaderboard .lb-fig img { position: relative; width: 100%; height: auto; filter: drop-shadow(0 4px 0 rgba(8, 14, 34, .35)); }
+.s-leaderboard .lb-fig::before { content: ''; position: absolute; left: 12%; right: 12%; top: 16%; aspect-ratio: 1; border-radius: 50%; background: color-mix(in srgb, var(--accent) 45%, #fff); opacity: .9; box-shadow: inset 0 -6px 0 color-mix(in srgb, var(--accent) 60%, #000 10%); }
+.s-leaderboard .lb-p1 .lb-fig::before { background: color-mix(in srgb, var(--sun) 55%, #fff); box-shadow: inset 0 -6px 0 var(--sun-d); }
+.s-leaderboard .lb-p1 .lb-fig { width: 128%; }
+.s-leaderboard .lb-crown { position: absolute; left: 50%; top: -6px; margin-left: -20px; z-index: 3; transform-origin: 50% 100%; filter: drop-shadow(0 3px 0 rgba(8, 14, 34, .4)); }
+.s-leaderboard .lb-crown .ic { width: 40px; height: 40px; }
+.s-leaderboard .lb-block { position: relative; z-index: 3; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 4px 10px;
+  border-radius: 16px 16px 8px 8px; border: 2.5px solid var(--ink); background: var(--plinth); box-shadow: inset 0 -7px 0 var(--plinth-d), inset 0 3px 0 rgba(255, 255, 255, .5), var(--drop); transform-origin: 50% 100%; }
+.s-leaderboard .lb-p1 .lb-block { --plinth: var(--sun); --plinth-d: var(--sun-d); min-height: 112px; }
+.s-leaderboard .lb-p2 .lb-block { --plinth: #d5deeb; --plinth-d: #95a4bb; min-height: 92px; }
+.s-leaderboard .lb-p3 .lb-block { --plinth: #eba976; --plinth-d: #b26a36; min-height: 80px; }
+.s-leaderboard .lb-place { font: 400 34px/1 var(--display); }
+.s-leaderboard .lb-p1 .lb-place { font-size: 42px; }
+.s-leaderboard .lb-pname { max-width: 100%; padding: 0 4px; font: 400 14px/1.1 var(--display); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.s-leaderboard .lb-pval { display: inline-flex; align-items: center; gap: 3px; padding: 3px 8px 3px 4px; border-radius: 9px; background: rgba(255, 255, 255, .55); font: 400 15px/1 var(--display); color: var(--ink); }
+.s-leaderboard .lb-pval .ic { width: 17px; height: 17px; }
+/* light behind the winner: soft rays that turn slowly */
+.s-leaderboard .lb-p1::before { content: ''; position: absolute; left: 50%; top: 10px; width: 280px; height: 280px; margin-left: -140px; border-radius: 50%; z-index: 0; pointer-events: none;
+  background: repeating-conic-gradient(rgba(255, 230, 140, .2) 0 9deg, transparent 9deg 22deg);
+  -webkit-mask: radial-gradient(closest-side, #000 25%, transparent); mask: radial-gradient(closest-side, #000 25%, transparent); animation: lb-turn 40s linear infinite; }
+@keyframes lb-turn { to { transform: rotate(1turn); } }
+
+/* the podium builds: plinths rise, then the three land from the sky (3rd, 2nd, 1st), then the crown drops on */
+.s-leaderboard.is-entered .lb-block { animation: lb-block .5s var(--out) both; animation-delay: calc(var(--k) * 70ms); }
+.s-leaderboard.is-entered .lb-fig { animation: lb-land .6s var(--pop) both; animation-delay: calc(120ms + var(--k) * 110ms); }
+.s-leaderboard.is-entered .lb-crown { animation: lb-crown .7s var(--pop) .55s both, lb-bob 2.8s ease-in-out 1.3s infinite; }
+@keyframes lb-block { from { transform: scaleY(0); } }
+@keyframes lb-land { 0% { opacity: 0; transform: translateY(-90px) scale(.85); } 55% { opacity: 1; transform: translateY(5px) scale(1.06, .92); } 78% { transform: translateY(-3px) scale(.98, 1.03); } 100% { transform: none; } }
+@keyframes lb-crown { 0% { opacity: 0; transform: translateY(-50px) rotate(-40deg) scale(.4); } 60% { opacity: 1; transform: translateY(3px) rotate(10deg) scale(1.15); } 100% { transform: rotate(-8deg); } }
+@keyframes lb-bob { 0%, 100% { transform: rotate(-8deg); } 50% { transform: translateY(-4px) rotate(4deg); } }
+
+/* ---------- rows ---------- */
+.s-leaderboard .lb-row, .s-leaderboard .lb-pin { grid-template-columns: 46px auto 1fr auto; gap: 9px; min-height: 64px; padding: 6px 12px 6px 4px; text-align: left; cursor: pointer; }
+.s-leaderboard.is-entered .lb-row { animation: lb-row .45s var(--out) both; animation-delay: calc(240ms + min(var(--i, 0), 8) * 30ms); }
+@keyframes lb-row { from { opacity: 0; transform: translateX(-28px); } }
+.s-leaderboard .lb-rk { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.s-leaderboard .lb-rk .rank { width: auto; font-size: 18px; }
+.s-leaderboard .lb-d { display: inline-flex; align-items: center; gap: 1px; height: 14px; font: 900 11px/1 var(--body); }
+.s-leaderboard .lb-d svg { width: 9px; height: 9px; fill: currentColor; }
+.s-leaderboard .lb-d.is-up { color: var(--green-d); }
+.s-leaderboard .lb-d.is-down { color: var(--coral-d); }
+.s-leaderboard .lb-d.is-flat i { width: 8px; height: 3px; border-radius: 2px; background: var(--ink-3); }
+.s-leaderboard .lb-d.is-new { font-size: 9px; letter-spacing: .05em; text-transform: uppercase; padding: 0 4px; border-radius: 5px; background: var(--sun); color: var(--ink); }
+.s-leaderboard .lb-who { min-width: 0; display: grid; gap: 3px; }
+.s-leaderboard .lb-who .name { font-size: 17px; }
+.s-leaderboard .lb-who .meta { margin-top: 0; gap: 4px; }
+.s-leaderboard .lb-you { height: 19px; font-size: 10px; padding: 0 5px; margin-left: 6px; vertical-align: 2px; }
+.s-leaderboard .lb-val { display: inline-flex; align-items: center; gap: 4px; font: 400 19px/1 var(--display); }
+.s-leaderboard .lb-val .ic { width: 20px; height: 20px; }
+.s-leaderboard .lb-gap { display: flex; justify-content: center; gap: 6px; padding: 4px 0; }
+.s-leaderboard .lb-gap i { width: 7px; height: 7px; border-radius: 50%; background: rgba(255, 255, 255, .4); }
+
+/* your row, pinned when it scrolls away: it stays at the bottom of the page and rises when needed */
+.s-leaderboard .lb-pin { position: sticky; bottom: 10px; z-index: 5; width: 100%; margin-top: 10px; opacity: 0; transform: translateY(40px) scale(.96); pointer-events: none;
+  transition: transform .45s var(--pop), opacity .2s; box-shadow: inset 0 -3px 0 #f2d98a, 0 0 0 3px var(--sun), 0 10px 26px rgba(6, 12, 34, .5); }
+.s-leaderboard .lb-pin.is-on { opacity: 1; transform: none; pointer-events: auto; }
+.s-leaderboard .lb-pin.is-on.is-down { transform: translateY(2px) scale(.98); }
+.s-leaderboard .lb-rk .rank.is-long { font-size: 14px; letter-spacing: -.02em; }

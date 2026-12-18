@@ -1,0 +1,115 @@
+/* Season hub. The month's theme is the header: you stand on the beach under the lanterns. */
+.s-season .hero {
+  position: relative; height: 372px; overflow: hidden;
+  margin-top: calc(-1 * (var(--safe-t) + var(--top-h) + 8px));
+  border-bottom: 3px solid var(--ink);
+}
+.s-season .beach { position: absolute; inset: 0; width: 100%; height: 100%; }
+.s-season .hero-char { position: absolute; right: -44px; bottom: -34px; width: 250px; pointer-events: none; transform-origin: 50% 100%; }
+.s-season .hero-txt { position: absolute; left: 16px; right: 120px; bottom: 22px; display: grid; justify-items: start; gap: 6px; }
+.s-season .hero-txt .h1 { font-size: 44px; line-height: .95; }
+.s-season .hero-txt .theme { max-width: 210px; font: 800 14px/1.3 var(--body); color: var(--ink); }
+.s-season .hero-txt .left { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 11px; background: var(--ink); color: #fff; font: 400 16px/1 var(--display); box-shadow: 0 3px 0 rgba(8, 14, 34, .35); }
+.s-season .hero-txt .left .ic { width: 18px; height: 18px; color: var(--sun); }
+.s-season .hero-txt .tag { border: 2px solid var(--ink); }
+
+/* living beach */
+.s-season .beach .w { animation: sea-w 4s linear infinite; }
+.s-season .beach .w2 { animation-duration: 6s; animation-direction: reverse; }
+@keyframes sea-w { to { transform: translateX(48px); } }
+.s-season .beach .ln { animation: lantern 3.2s calc(var(--k) * -.35s) ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 0; }
+@keyframes lantern { 0%, 100% { rotate: -6deg; } 50% { rotate: 6deg; } }
+.s-season .beach .glow { animation: glow 2.4s calc(var(--k) * -.3s) ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes glow { 0%, 100% { opacity: .18; transform: scale(.85); } 50% { opacity: .4; transform: scale(1.1); } }
+.s-season .beach .cloud { animation: cloud 26s linear infinite alternate; }
+.s-season .beach .c2 { animation-duration: 34s; animation-direction: alternate-reverse; }
+@keyframes cloud { to { transform: translateX(40px); } }
+.s-season .beach .lf { transform-box: view-box; transform-origin: 70px 176px; animation: palm 4s ease-in-out infinite; }
+.s-season .beach .l2, .s-season .beach .l4 { animation-delay: -1.3s; }
+@keyframes palm { 0%, 100% { rotate: -2deg; } 50% { rotate: 3deg; } }
+/* entrance: sun rises, title drops, Ember steps in */
+.s-season .hero.go .sun { animation: sun-up 1.2s var(--out) both; }
+@keyframes sun-up { from { transform: translateY(60px); } }
+.s-season .hero.go .hero-char { animation: char-in .8s .2s var(--pop) both, char-idle 3.4s 1.2s ease-in-out infinite; }
+@keyframes char-in { from { transform: translateX(120px) rotate(8deg); opacity: 0; } }
+@keyframes char-idle { 0%, 100% { transform: none; } 50% { transform: translateY(-4px) rotate(-1deg); } }
+.s-season .hero.go .hero-txt > * { animation: ss-rise .6s var(--out) both; }
+.s-season .hero.go .hero-txt > :nth-child(1) { animation-delay: .15s; }
+.s-season .hero.go .hero-txt > :nth-child(2) { animation: title-drop .7s .25s var(--pop) both; }
+.s-season .hero.go .hero-txt > :nth-child(3) { animation-delay: .4s; }
+@keyframes title-drop { from { transform: translateY(-40px) scale(1.2); opacity: 0; } }
+
+.s-season .body { padding: 0 14px; }
+
+/* ---------- pass ---------- */
+.s-season .passcard { margin-top: -26px; z-index: 2; }
+.s-season .pc-top { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 10px; }
+.s-season .step b { display: block; margin-top: 2px; font: 400 40px/1 var(--display); }
+.s-season .step small { font-size: 20px; color: var(--ink-2); margin-left: 4px; }
+.s-season .nx { display: grid; justify-items: end; gap: 4px; }
+.s-season .nx-art { display: flex; gap: 6px; }
+.s-season .nx-art .pz { background: var(--paper-2); border-radius: 12px; box-shadow: inset 0 0 0 2px var(--line); --s: 44px; padding: 5px; }
+.s-season .nx-art .pz:last-child { background: var(--sun-l); box-shadow: inset 0 0 0 2px #f2d98a; }
+.s-season .pc-how { display: flex; align-items: center; gap: 6px; margin: 8px 0 12px; font: 800 13px/1.2 var(--body); color: var(--ink-2); }
+.s-season .pc-how .ic { width: 18px; height: 18px; }
+.s-season .passcard .btn .badge { position: absolute; top: -10px; right: -8px; border: 2px solid var(--ink); }
+.s-season .passcard .prog > i { transition: transform 1.1s var(--out); }
+
+/* ---------- events ---------- */
+.s-season .events { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.s-season .ev { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 12px 12px; text-align: left; }
+.s-season .ev-art { position: relative; display: block; width: 100%; height: 84px; margin-bottom: 6px; border-radius: 12px; overflow: hidden; }
+.s-season .ev-art .ic { width: 100%; height: 100%; }
+.s-season .cupart { display: grid; place-items: center; background: #dff4ff; }
+.s-season .cupart > .ic { width: 64px; height: 64px; animation: ss-bob 2.8s ease-in-out infinite; }
+.s-season .cupart .sp { position: absolute; width: 14px; height: 14px; animation: ss-tw 2.4s ease-in-out infinite; }
+.s-season .cupart .sp .ic path { fill: #fff; }
+.s-season .cupart .sp .ic { filter: drop-shadow(0 0 3px #3fc4ff); }
+.s-season .cupart .s1 { left: 28%; top: 18%; } .s-season .cupart .s2 { right: 26%; top: 50%; animation-delay: 1.1s; }
+.s-season .ev .rule { display: flex; align-items: center; gap: 5px; font: 800 13px/1.25 var(--body); color: var(--ink-2); min-height: 33px; }
+.s-season .ev .rule .ic { width: 16px; height: 16px; flex: none; }
+.s-season .ev .tag { margin-top: 4px; }
+.s-season .ev .tag .ic { width: 14px; height: 14px; }
+
+/* ---------- looks ---------- */
+.s-season .looks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.s-season .look { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 6px 10px; text-align: center; }
+.s-season .look b { font: 400 15px/1.1 var(--display); margin-top: 4px; }
+.s-season .look .muted { font-size: 12px; }
+.s-season .lk-art { position: relative; display: grid; place-items: center; width: 100%; height: 84px; border-radius: 12px; overflow: hidden; }
+.s-season .ball-art { background: #ffe9c9; }
+.s-season .ball-art .ss-rays { width: 160%; }
+.s-season .ball-art .spin { position: relative; width: 58px; height: 58px; animation: ss-bob 2.4s ease-in-out infinite; }
+.s-season .ball-art .spin .ic { width: 100%; height: 100%; filter: drop-shadow(0 3px 0 rgba(8, 14, 34, .3)); }
+.s-season .out-art { background: color-mix(in srgb, var(--c) 55%, #fff); }
+.s-season .out-art img { position: absolute; left: 50%; top: 2px; width: 96px; margin-left: -48px; }
+.s-season .court-art .ic { width: 100%; height: 100%; }
+
+/* ---------- race ---------- */
+.s-season .section-title .more { display: inline-flex; align-items: center; gap: 2px; min-height: 44px; padding: 0 2px; }
+.s-season .section-title .more .ic { width: 14px; height: 14px; }
+.s-season .race { padding: 8px 12px 12px; }
+.s-season .rr { display: flex; align-items: center; gap: 10px; min-height: 52px; }
+.s-season .rr + .rr { border-top: 2px solid var(--line); }
+.s-season .rr .medal { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; font: 400 16px/1 var(--display); color: var(--ink); background: var(--paper-2); border: 2px solid var(--ink); flex: none; }
+.s-season .rr.r1 .medal { background: var(--sun); }
+.s-season .rr.r2 .medal { background: #dfe6ef; }
+.s-season .rr.r3 .medal { background: #f0b184; }
+.s-season .rr .nm { flex: 1; min-width: 0; font: 400 17px/1.1 var(--display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.s-season .rr .st { display: inline-flex; align-items: center; gap: 4px; font: 400 17px/1 var(--display); }
+.s-season .rr .st .ic { width: 20px; height: 20px; }
+.s-season .rr.gap { min-height: 18px; justify-content: center; gap: 5px; border-top: 0; }
+.s-season .rr.gap i { width: 5px; height: 5px; border-radius: 50%; background: var(--ink-3); }
+.s-season .rr.gap + .rr { border-top: 0; }
+.s-season .rr.me { margin: 2px -6px 0; padding: 0 6px; border-radius: 14px; background: var(--sun-l); box-shadow: 0 0 0 2.5px var(--sun); }
+.s-season .rr.me .medal { width: auto; min-width: 30px; padding: 0 4px; border-radius: 10px; font-size: 14px; background: var(--blue); color: #fff; }
+.s-season .race-note { margin-top: 10px; font-size: 13px; text-align: center; }
+
+/* ---------- sheet ---------- */
+.season-sheet .sh-court { width: 200px; height: 140px; }
+.season-sheet .sh-court .ic, .season-sheet .sh-cup .ic { width: 100%; height: 100%; }
+.season-sheet .sh-cup { width: 110px; height: 110px; animation: ss-bob 2.6s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .s-season .beach * { animation: none !important; }
+}
