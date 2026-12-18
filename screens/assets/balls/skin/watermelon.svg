@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="200" height="200">
+<defs><clipPath id="b-watermelon-k"><circle cx="50" cy="50" r="44.0"/></clipPath></defs>
+<g clip-path="url(#b-watermelon-k)">
+<rect width="100" height="100" fill="#5fcf5a"/><g transform="rotate(-24 50 50)"><path d="M-1 -5 C15 15 -7 35 8 52 S-1 85 13 108" fill="none" stroke="#1d6b33" stroke-width="7.5" stroke-linejoin="round" stroke-linecap="round"/><path d="M14 -5 C30 15 8 35 23 52 S14 85 28 108" fill="none" stroke="#1d6b33" stroke-width="7.5" stroke-linejoin="round" stroke-linecap="round"/><path d="M29 -5 C45 15 23 35 38 52 S29 85 43 108" fill="none" stroke="#1d6b33" stroke-width="7.5" stroke-linejoin="round" stroke-linecap="round"/><path d="M44 -5 C60 15 38 35 53 52 S44 85 58 108" fill="none" stroke="#1d6b33" stroke-width="7.5" stroke-linejoin="round" stroke-linecap="round"/><path d="M59 -5 C75 15 53 35 68 52 S59 85 73 108" fill="none" stroke="#1d6b33" stroke-width="7.5" stroke-linejoin="round" stroke-linecap="round"/><path d="M74 -5 C90 15 68 35 83 52 S74 85 88 108" fill="none" stroke="#1d6b33" stroke-width="7.5" stroke-linejoin="round" stroke-linecap="round"/><path d="M89 -5 C105 15 83 35 98 52 S89 85 103 108" fill="none" stroke="#1d6b33" stroke-width="7.5" stroke-linejoin="round" stroke-linecap="round"/></g>
+</g>
+
+<path d="M50 7 C 45 -2 33 -3 27 2 C 34 5 42 8 50 8 Z" fill="#7ee06b" stroke="#14203d" stroke-width="2.2" stroke-linejoin="round"/><path d="M50 7 C 51 3 53 1 56 0" fill="none" stroke="#14203d" stroke-width="2.4" stroke-linecap="round"/>
+<circle cx="50" cy="50" r="44.0" fill="none" stroke="#14203d" stroke-width="4.2"/>
+</svg>

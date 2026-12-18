@@ -1,0 +1,86 @@
+/* Home: the live court behind, the menu over it. */
+.s-home { overflow: hidden; padding: 0 !important; background: #8ec6ff; }
+.s-home .hm-scene { position: absolute; inset: 0; overflow: hidden; }
+.s-home .hm-scene .stage3d { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.s-home .hm-still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
+.s-home .hm-scene.still .hm-still { opacity: 1; }
+.s-home .hm-scene.live .hm-still { display: none; }
+/* a floor shadow under the menu so the buttons always read over the court */
+.s-home .hm-scene::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 46%; pointer-events: none;
+  background: linear-gradient(rgba(15, 27, 61, 0), rgba(15, 27, 61, .55) 55%, rgba(15, 27, 61, .92));
+}
+
+.s-home .hm-ui { position: absolute; inset: 0; padding: calc(var(--safe-t) + var(--top-h) + 10px) 12px calc(var(--safe-b) + var(--bot-h) + 14px); }
+.s-home .hm-ui > * { pointer-events: auto; }
+
+/* league + streak row */
+.s-home .hm-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.s-home .hm-league {
+  display: flex; align-items: center; gap: 6px; padding: 5px 12px 6px 6px; border-radius: 16px;
+  background: rgba(15, 27, 61, .78); box-shadow: inset 0 0 0 1.5px var(--rim);
+}
+.s-home .hm-shield .ic { color: var(--lg); }
+.s-home .hm-lg { display: flex; flex-direction: column; gap: 4px; text-align: left; }
+.s-home .hm-lg b { font: 400 17px/1 var(--display); color: #fff; text-shadow: 0 2px 0 var(--ink); font-weight: 400; }
+.s-home .hm-lg .prog { width: 112px; }
+.s-home .hm-lg small { font: 800 11.5px/1 var(--body); color: #c3cfee; }
+
+.s-home .hm-fire {
+  display: flex; align-items: center; gap: 4px; padding: 5px 12px 6px 7px; border-radius: 16px; color: #fff;
+  background: var(--coral); border: 2.5px solid var(--ink); box-shadow: inset 0 -4px 0 var(--coral-d), var(--drop);
+}
+.s-home .hm-fire .ic { animation: hm-flick 0.9s ease-in-out infinite alternate; transform-origin: 50% 90%; }
+.s-home .hm-fire span { display: flex; flex-direction: column; align-items: flex-start; }
+.s-home .hm-fire b { font: 400 22px/1 var(--display); text-shadow: 0 2px 0 var(--ink); font-weight: 400; }
+.s-home .hm-fire small { font: 900 10.5px/1 var(--body); letter-spacing: .06em; text-transform: uppercase; }
+@keyframes hm-flick { from { transform: scale(1) rotate(-4deg); } to { transform: scale(1.12, 1.18) rotate(4deg); } }
+
+/* side cards: small, chunky, on a dark plate so they read over the sky */
+.s-home .hm-side { position: absolute; top: calc(var(--safe-t) + var(--top-h) + 86px); display: flex; flex-direction: column; gap: 10px; }
+.s-home .hm-left { left: 10px; }
+.s-home .hm-right { right: 10px; align-items: flex-end; }
+.s-home .hm-card {
+  position: relative; display: flex; align-items: center; gap: 7px; min-height: 52px; padding: 6px 10px 7px 6px; border-radius: 16px;
+  background: var(--paper); border: 2.5px solid var(--ink); box-shadow: inset 0 -4px 0 var(--paper-2), var(--drop); color: var(--ink); text-align: left;
+}
+.s-home .hm-left .hm-card { width: 150px; }
+.s-home .hm-card .hm-ic { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: var(--paper-2); flex: none; }
+.s-home .hm-txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.s-home .hm-txt b { font: 400 16px/1 var(--display); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.s-home .hm-txt small { font: 800 11.5px/1.1 var(--body); color: var(--ink-2); white-space: nowrap; }
+.s-home .hm-txt .prog { width: 92px; }
+.s-home .hm-card .badge-dot { top: -7px; right: -7px; }
+.s-home .hm-daily .hm-ic { background: var(--coral-l); }
+.s-home .hm-daily .hm-ic .ic { animation: hm-wiggle 2.6s ease-in-out infinite; }
+@keyframes hm-wiggle { 0%, 70%, 100% { transform: none; } 75% { transform: rotate(-12deg) scale(1.1); } 82% { transform: rotate(10deg) scale(1.1); } 89% { transform: rotate(-6deg); } }
+.s-home .hm-sq { width: 58px; flex-direction: column; justify-content: center; gap: 2px; padding: 6px 0 8px; }
+.s-home .hm-sq small { font: 400 13px/1 var(--display); }
+
+.s-home .hm-friend {
+  position: relative; display: flex; align-items: center; gap: 7px; padding: 5px 10px 5px 5px; border-radius: 26px; max-width: 150px;
+  background: rgba(15, 27, 61, .78); box-shadow: inset 0 0 0 1.5px var(--rim); color: #fff; text-align: left;
+}
+.s-home .hm-friend .dot { position: absolute; left: 36px; top: 34px; }
+.s-home .hm-friend .hm-txt small { color: #8fe3ad; }
+
+/* the bottom: mode chip + the one big button */
+.s-home .hm-bottom { position: absolute; left: 14px; right: 14px; bottom: calc(var(--safe-b) + var(--bot-h) + 16px); display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.s-home .hm-mode {
+  display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 9px; border-radius: 14px; color: #fff;
+  background: rgba(15, 27, 61, .78); box-shadow: inset 0 0 0 1.5px var(--rim);
+}
+.s-home .hm-mode span { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.s-home .hm-mode small { font: 900 10.5px/1 var(--body); letter-spacing: .08em; text-transform: uppercase; color: #b7c6ec; }
+.s-home .hm-mode b { font: 400 18px/1 var(--display); font-weight: 400; }
+.s-home .hm-mode .ic-chevron { color: #b7c6ec; }
+.s-home .hm-play { width: 100%; max-width: 300px; font-size: 44px; min-height: 84px; letter-spacing: .02em; }
+
+/* on fire: a bounty sticker on the play button */
+.s-home .hm-bounty {
+  position: absolute; right: -10px; top: -14px; display: none; align-items: center; gap: 3px; padding: 4px 9px 5px 5px; border-radius: 11px;
+  background: var(--coral); border: 2.5px solid var(--ink); color: #fff; font: 400 14px/1 var(--display); transform: rotate(6deg);
+  box-shadow: inset 0 -3px 0 var(--coral-d); text-shadow: 0 1.5px 0 var(--ink); letter-spacing: 0;
+}
+.s-home .hm-bounty b { font-weight: 400; }
+.s-home.on-fire .hm-bounty { display: inline-flex; }

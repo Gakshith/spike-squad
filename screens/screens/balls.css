@@ -1,0 +1,65 @@
+/* Balls: a bright stage where the picked ball rallies, then a shelf of skins on planks. */
+.s-balls { --c0: #fffaf0; --c1: #2f6fe0; }
+
+/* ───── stage */
+.s-balls .bl-stage { position: relative; height: 330px; margin: -8px 12px 0; border-radius: var(--r-xl); overflow: hidden; isolation: isolate;
+  background: #bfe6ff; box-shadow: 0 0 0 3px var(--ink), 0 6px 0 3px var(--ink); }
+.s-balls .bl-stage[data-ball="galaxy"] { background: #2b2668; }
+.s-balls .bl-stage[data-ball="fire"] { background: #ffd8a8; }
+.s-balls .bl-stage[data-ball="ice"] { background: #d9f4ff; }
+.s-balls .bl-stage[data-ball="gold"] { background: #fff0b8; }
+.s-balls .bl-stage[data-ball="watermelon"] { background: #d4f5c8; }
+.s-balls .bl-stage[data-ball="beach"] { background: #9fdcff; }
+.s-balls .bl-rays { position: absolute; left: 50%; top: 40%; width: 900px; height: 900px; margin: -450px 0 0 -450px; z-index: -1;
+  background: repeating-conic-gradient(from 0deg, rgba(255, 255, 255, .28) 0deg 8deg, transparent 8deg 22deg); animation: bl-turn 50s linear infinite; }
+.s-balls .bl-stage[data-ball="galaxy"] .bl-rays { background: repeating-conic-gradient(from 0deg, rgba(160, 140, 255, .14) 0deg 8deg, transparent 8deg 22deg); }
+@keyframes bl-turn { to { transform: rotate(360deg); } }
+.s-balls .bl-sand { position: absolute; left: 0; right: 0; bottom: 0; height: 36px; background: #f3dfb2; border-top: 3px solid var(--ink); }
+.s-balls .bl-sand::after { content: ''; position: absolute; left: 0; right: 0; top: 4px; height: 3px; background: #fffaf0; opacity: .8; }
+.s-balls .bl-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.s-balls .bl-title { position: absolute; left: 14px; top: 14px; display: grid; justify-items: start; gap: 6px; pointer-events: none; z-index: 2; }
+.s-balls .bl-title h1 { font-size: 36px; line-height: 1; }
+.s-balls .bl-trail { position: absolute; right: 12px; bottom: 46px; z-index: 2; }
+.s-balls .bl-sound { position: absolute; right: 10px; top: 10px; z-index: 3; }
+
+/* ───── info */
+.s-balls .bl-body { padding: 0 14px; }
+.s-balls .bl-info { margin-top: 16px; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px; }
+.s-balls .bl-how { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px; }
+.s-balls .bl-how-ic { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 14px; background: var(--paper-2); box-shadow: inset 0 0 0 2px var(--line); }
+.s-balls .bl-how.is-own .bl-how-ic { background: var(--green); color: #fff; box-shadow: 0 0 0 2px var(--ink); }
+.s-balls .bl-how-t { display: grid; gap: 3px; }
+.s-balls .bl-how-t small { font: 900 12px/1 var(--body); color: var(--ink-2); text-transform: uppercase; letter-spacing: .06em; }
+.s-balls .bl-how-t b { font: 400 18px/1.1 var(--display); }
+.s-balls .bl-act .btn { min-width: 128px; }
+.s-balls .bl-rule { display: flex; align-items: center; gap: 7px; margin: 12px 4px 0; font: 800 13px/1.3 var(--body); color: #c9d6f5; }
+.s-balls .bl-rule .ic { color: #c9d6f5; }
+
+/* ───── shelf */
+.s-balls .bl-shelves { display: grid; gap: 22px; padding-bottom: 8px; }
+.s-balls .bl-shelf { position: relative; }
+.s-balls .bl-row { position: relative; z-index: 1; display: flex; justify-content: center; gap: 8px; padding: 0 8px; }
+.s-balls .bl-plank { position: absolute; left: 0; right: 0; bottom: 20px; height: 18px; border-radius: 9px; background: #c98a4b;
+  box-shadow: 0 0 0 var(--edge) var(--ink), 0 6px 0 var(--edge) var(--ink); }
+.s-balls .bl-plank::before { content: ''; position: absolute; left: 10px; right: 10px; top: 3px; height: 4px; border-radius: 2px; background: #e0a868; }
+.s-balls .bl-item { position: relative; width: 80px; display: grid; justify-items: center; gap: 14px; padding-top: 8px; }
+.s-balls .bl-item-ball { position: relative; display: block; width: 68px; height: 68px; transition: transform .35s var(--pop); }
+.s-balls .bl-item-ball .cb-ball { width: 68px; height: 68px; }
+.s-balls .bl-item-ball::after { content: ''; position: absolute; left: 14px; right: 14px; bottom: -4px; height: 8px; border-radius: 50%; background: rgba(8, 14, 34, .35); z-index: -1; }
+.s-balls .bl-item-name { font: 400 13px/1 var(--display); color: #fff; paint-order: stroke fill; -webkit-text-stroke: 3px var(--ink); white-space: nowrap; }
+.s-balls .bl-item-badge { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; z-index: 2; }
+.s-balls .bl-item-badge:empty { display: none; }
+.s-balls .bl-item.is-locked .bl-item-badge { background: var(--paper); box-shadow: 0 0 0 2px var(--ink); }
+.s-balls .bl-item.is-eq .bl-item-badge { background: var(--green); color: #fff; box-shadow: 0 0 0 2px var(--ink); }
+.s-balls .bl-item.is-locked .cb-ball { filter: saturate(.5) brightness(.8); opacity: .85; }
+.s-balls .bl-item.is-sel .bl-item-ball { transform: translateY(-10px) scale(1.04); }
+.s-balls .bl-item.is-sel .bl-item-ball .cb-ball-skin { animation: cb-spin 3s linear infinite; }
+.s-balls .bl-item.is-sel::before { content: ''; position: absolute; left: 50%; top: 0; width: 84px; height: 84px; margin-left: -42px; border-radius: 50%;
+  border: 3px solid var(--sun); box-shadow: 0 0 0 2px var(--ink); animation: bl-ring 1.2s ease-in-out infinite; }
+@keyframes bl-ring { 50% { transform: scale(1.08); } }
+.s-balls .bl-item.is-sel .bl-item-name { color: var(--sun); }
+
+/* ball markup shared with the other collect pages */
+.s-balls .cb-ball { position: relative; display: inline-block; width: 48px; height: 48px; flex: none; }
+.s-balls .cb-ball img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+@keyframes cb-spin { to { transform: rotate(360deg); } }
