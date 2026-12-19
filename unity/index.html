@@ -23,9 +23,9 @@
 <script>
   var buildUrl = "Build";
   var config = {
-    dataUrl: buildUrl + "/7bf53ab6378207d66d8ebf461ed6361e.data.unityweb",
-    frameworkUrl: buildUrl + "/a1b11e2c0249fb1f4edec89c65d11d5d.framework.js.unityweb",
-    codeUrl: buildUrl + "/d704dcc505bdee68ff4d7cb8b7a7bbfa.wasm.unityweb",
+    dataUrl: buildUrl + "/d7838a1f0661385a42ba2c6bb6d9fff7.data.unityweb",
+    frameworkUrl: buildUrl + "/80aac4b6a3fd2d8cfe190213aee6351f.framework.js.unityweb",
+    codeUrl: buildUrl + "/0e028caa9a6411cf309d6276c84b3751.wasm.unityweb",
     streamingAssetsUrl: "StreamingAssets",
     companyName: "Spike Squad",
     productName: "Spike Squad",
@@ -34,7 +34,7 @@
     devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2)
   };
   var script = document.createElement("script");
-  script.src = buildUrl + "/7a00938ee11b3552fba2d1276334142b.loader.js";
+  script.src = buildUrl + "/54bec613576dff6e4c4ca73510072375.loader.js";
   script.onload = function () {
     createUnityInstance(document.querySelector("#unity-canvas"), config, function (p) {
       document.getElementById("fill").style.width = Math.round(p * 100) + "%";
