@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#1a120a">
+<title>Spike Squad</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1a120a; overflow: hidden; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; }
+  /* On a phone the game fills the screen. On a wide screen it sits in a phone-shaped column. */
+  #stage { position: fixed; top: 0; bottom: 0; left: 50%; transform: translateX(-50%); width: min(100vw, calc(100dvh * 390 / 844 * 1.12)); }
+  #unity-canvas { width: 100%; height: 100%; display: block; background: #1a120a; outline: none; }
+  #loading { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; font: 700 15px system-ui, sans-serif; color: #f6e2bb; letter-spacing: .5px; }
+  #bar { width: 200px; height: 12px; border-radius: 6px; background: #3a2413; border: 2px solid #2a1a0f; overflow: hidden; }
+  #fill { width: 0%; height: 100%; background: linear-gradient(180deg, #ffdd63, #f8b62b); transition: width .15s linear; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="unity-canvas" tabindex="-1"></canvas></div>
+<div id="loading"><div>Spike Squad</div><div id="bar"><div id="fill"></div></div></div>
+<script>
+  var buildUrl = "Build";
+  var config = {
+    dataUrl: buildUrl + "/7bf53ab6378207d66d8ebf461ed6361e.data.unityweb",
+    frameworkUrl: buildUrl + "/a1b11e2c0249fb1f4edec89c65d11d5d.framework.js.unityweb",
+    codeUrl: buildUrl + "/d704dcc505bdee68ff4d7cb8b7a7bbfa.wasm.unityweb",
+    streamingAssetsUrl: "StreamingAssets",
+    companyName: "Spike Squad",
+    productName: "Spike Squad",
+    productVersion: "1.0",
+    // Phones report 3 pixels per point; 2 looks the same in motion and runs smoother.
+    devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2)
+  };
+  var script = document.createElement("script");
+  script.src = buildUrl + "/7a00938ee11b3552fba2d1276334142b.loader.js";
+  script.onload = function () {
+    createUnityInstance(document.querySelector("#unity-canvas"), config, function (p) {
+      document.getElementById("fill").style.width = Math.round(p * 100) + "%";
+    }).then(function () {
+      document.getElementById("loading").style.display = "none";
+    }).catch(function (message) {
+      document.getElementById("loading").firstChild.textContent = "Could not start: " + message;
+    });
+  };
+  document.body.appendChild(script);
+</script>
+</body>
+</html>
